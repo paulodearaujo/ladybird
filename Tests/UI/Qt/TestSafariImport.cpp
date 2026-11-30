@@ -4,13 +4,19 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/JsonObject.h>
 #include <AK/ScopeGuard.h>
 #include <LibTest/TestCase.h>
 #include <UI/Qt/BrowserImportSources.h>
 #include <UI/Qt/StringUtils.h>
+#include <archive.h>
+#include <archive_entry.h>
+#include <locale.h>
 
 #include <QClipboard>
+#include <QFile>
 #include <QGuiApplication>
+#include <QTemporaryDir>
 
 using namespace Ladybird;
 
@@ -95,4 +101,70 @@ TEST_CASE(safari_copied_tabs_size_limit)
     EXPECT(result.is_error());
     if (result.is_error())
         EXPECT(result.error().string_literal().contains("Copy links from a smaller Safari tab group"sv));
+}
+
+static ByteString write_safari_archive(QTemporaryDir const& directory, StringView json)
+{
+    VERIFY(directory.isValid());
+    auto encoded_path = QFile::encodeName(directory.filePath(QStringLiteral("Safari.zip")));
+    ByteString path(encoded_path.constData(), encoded_path.size());
+
+    auto locale = newlocale(LC_CTYPE_MASK, "UTF-8", nullptr);
+    VERIFY(locale);
+    ScopeGuard free_locale = [&] { freelocale(locale); };
+    auto previous_locale = uselocale(locale);
+    VERIFY(previous_locale);
+    ScopeGuard restore_locale = [&] { uselocale(previous_locale); };
+
+    auto* writer = archive_write_new();
+    VERIFY(writer);
+    ScopeGuard free_writer = [&] { archive_write_free(writer); };
+    VERIFY(archive_write_set_format_zip(writer) == ARCHIVE_OK);
+    VERIFY(archive_write_open_filename(writer, path.characters()) == ARCHIVE_OK);
+    auto add_member = [&](char const* name, StringView contents) {
+        auto* entry = archive_entry_new();
+        VERIFY(entry);
+        ScopeGuard free_entry = [&] { archive_entry_free(entry); };
+        archive_entry_set_pathname(entry, name);
+        archive_entry_set_filetype(entry, AE_IFREG);
+        archive_entry_set_perm(entry, 0644);
+        archive_entry_set_size(entry, contents.length());
+        VERIFY(archive_write_header(writer, entry) == ARCHIVE_OK);
+        if (!contents.is_empty())
+            VERIFY(archive_write_data(writer, contents.characters_without_null_termination(), contents.length()) == static_cast<la_ssize_t>(contents.length()));
+        VERIFY(archive_write_finish_entry(writer) == ARCHIVE_OK);
+    };
+    add_member("Bookmarks.html", "<!DOCTYPE NETSCAPE-Bookmark-file-1><html><body><dl><dt><a href=\"https://example.test/\">Example</a></dt></dl></body></html>"sv);
+    add_member("Données de navigation.json", json);
+    VERIFY(archive_write_close(writer) == ARCHIVE_OK);
+    return path;
+}
+
+TEST_CASE(safari_archive_rejects_unreadable_json_only_when_importing_history)
+{
+    for (auto json : { R"({"metadata":{"data_type":)"sv, ""sv }) {
+        QTemporaryDir directory;
+        auto path = write_safari_archive(directory, json);
+
+        auto result = read_safari_import(path, { .bookmarks = true, .history = true });
+        EXPECT(result.is_error());
+        if (result.is_error())
+            EXPECT_EQ(result.error().string_literal(), "The Safari archive contains unreadable or damaged data. Export your browsing data from Safari again, then retry the import."sv);
+
+        auto data = MUST(read_safari_import(path, { .bookmarks = true }));
+        EXPECT_EQ(data.bookmarks.size(), 1u);
+        if (data.bookmarks.size() == 1)
+            EXPECT_EQ(data.bookmarks.at(0).as_object().get_string("url"sv).value(), "https://example.test/"sv);
+        EXPECT(data.history.is_empty());
+    }
+}
+
+TEST_CASE(safari_archive_ignores_valid_non_history_json)
+{
+    QTemporaryDir directory;
+    auto path = write_safari_archive(directory, R"({"metadata":{"data_type":"extensions","schema_version":1},"extensions":[]})"sv);
+
+    auto data = MUST(read_safari_import(path, { .bookmarks = true, .history = true }));
+    EXPECT_EQ(data.bookmarks.size(), 1u);
+    EXPECT(data.history.is_empty());
 }

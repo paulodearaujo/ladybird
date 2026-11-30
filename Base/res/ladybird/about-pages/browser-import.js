@@ -90,8 +90,14 @@ function showSources(sources) {
         available[0].checked = true;
         const singleSource = available.length === 1;
         document.querySelector("#source-choices").classList.toggle("hidden", singleSource);
-        document.querySelector("#single-source").classList.toggle("hidden", !singleSource);
-        document.querySelector("#source-name").textContent = available[0].value === "safari" ? "Safari" : "Chrome";
+        const singleSourceNote = document.querySelector("#single-source");
+        singleSourceNote.classList.toggle("hidden", !singleSource);
+        if (singleSource) {
+            const browser = available[0].value === "safari" ? "Safari" : "Chrome";
+            singleSourceNote.textContent = needsChromeProfileHelp
+                ? "Ladybird cannot detect installed browsers in Flatpak. Choose a Chrome profile to import."
+                : `${browser} is the only supported browser found on this device.`;
+        }
     } else if (sources.privateWindow) {
         showFeedback("Import unavailable in private windows", "Open a regular Ladybird window to import browser data.");
     } else {

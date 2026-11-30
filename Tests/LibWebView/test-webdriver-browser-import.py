@@ -159,7 +159,7 @@ def check_import(port, session, encrypted, *, readable=None, urls=(), history_av
     wait_for(lambda: command("GET", "url") == "about:browser-import", "The original tab did not reach browser import")
     wait_for(
         lambda: query('''return document.querySelector('input[name="source"][value="chrome"]')?.checked === true;''')
-        and text("#source-name") == "Chrome",
+        and text("#single-source") == "Chrome is the only supported browser found on this device.",
         "The setup page did not identify Chrome as the selected source",
     )
     if readable is not None:
@@ -221,32 +221,42 @@ def check_import(port, session, encrypted, *, readable=None, urls=(), history_av
         assert command("GET", "window") == original_tab, "Import success did not return in the original tab"
 
     if readable is not None:
-        # Use native keyboard input so committing exercises transient user activation.
-        window = subprocess.check_output(
-            ["xdotool", "search", "--sync", "--onlyvisible", "--name", "^Import browser data - Ladybird$"],
-            text=True,
-            timeout=8,
-        ).strip()
-        assert window.isdecimal(), f"Expected one browser import window, got {window!r}"
+        def xdotool(*args):
+            return subprocess.check_output(["xdotool", *args], text=True, timeout=8).strip()
 
-        def wait_for_focus(element_id):
-            wait_for(
-                lambda: query("return document.activeElement?.id") == element_id,
-                f"Keyboard focus did not reach #{element_id}",
-            )
+        def native_window(title_pattern):
+            window = xdotool("search", "--sync", "--onlyvisible", "--name", title_pattern)
+            assert window.isdecimal(), f"Expected one window matching {title_pattern}, got {window!r}"
+            return window
 
-        wait_for_focus("import-feedback")
-        for element_id in ("edit-import", "import-action"):
-            subprocess.run(
-                ["xdotool", "windowfocus", "--sync", window, "key", "--clearmodifiers", "Tab"], check=True, timeout=8
-            )
-            wait_for_focus(element_id)
-        subprocess.run(
-            ["xdotool", "windowfocus", "--sync", window, "key", "--clearmodifiers", "Return"], check=True, timeout=8
-        )
+        def window_position():
+            rect = command("GET", "window/rect")
+            return rect["x"], rect["y"]
+
+        origin_window = native_window("^Import browser data - Ladybird$")
+        origin_position = window_position()
+        xdotool("windowfocus", "--sync", origin_window, "key", "--clearmodifiers", "ctrl+n")
+        wait_for(lambda: len(set(command("GET", "window/handles")) - before) == 1, "Ctrl+N did not open a second window")
+        (other_tab,) = set(command("GET", "window/handles")) - before
+        command("POST", "window", {"handle": other_tab})
+        command("POST", "url", {"url": f"{urls[0]}/other-window"})
+        other_window = native_window("^Imported tab fixture - Ladybird$")
+        assert other_window != origin_window, "The competing tab did not open in a separate native window"
+        geometry = dict(line.split("=", 1) for line in xdotool("getwindowgeometry", "--shell", origin_window).splitlines())
+        xdotool("windowmove", "--sync", other_window, str(int(geometry["X"]) + 80), geometry["Y"])
+        wait_for(lambda: window_position() != origin_position, "Both browser windows reported the same position")
+        before.add(other_tab)
+
+        xdotool("windowfocus", "--sync", other_window)
+        command("POST", "window", {"handle": original_tab})
+        assert xdotool("getwindowfocus") == other_window, "The competing window lost focus before confirmation"
+        # WebDriver targets the origin's content without changing X11 keyboard focus.
+        click("#import-action")
     else:
         click("#import-action")
     check_welcome_result()
+    if readable is not None:
+        assert xdotool("getwindowfocus") == other_window, "The confirmation changed native window focus"
     wait_for(lambda: len(set(command("GET", "window/handles")) - before) == len(urls), "The browser did not open the selected tabs")
     handles = set(command("GET", "window/handles"))
     assert before <= handles and len(handles - before) == len(urls), handles
@@ -254,6 +264,8 @@ def check_import(port, session, encrypted, *, readable=None, urls=(), history_av
     for handle in handles - before:
         command("POST", "window", {"handle": handle})
         wait_for(lambda: command("GET", "url") in urls, "An imported tab did not load a selected link")
+        if readable is not None:
+            assert window_position() == origin_position, f"Imported tab {handle} did not open in the originating window"
         actual_urls.add(command("GET", "url"))
     assert actual_urls == set(urls), actual_urls
     command("POST", "window", {"handle": original_tab})
@@ -324,7 +336,7 @@ def run_test(webdriver_binary):
             encrypted = root / "chrome-encrypted"
             write_encrypted_chrome_profile(encrypted)
             run_trial(webdriver_binary, env, root / "ladybird-tabs", encrypted, readable=readable, urls=urls)
-            print("PASS: encrypted tabs are unavailable; confirming a readable session opens two selected tabs and preserves setup")
+            print("PASS: encrypted tabs are unavailable; confirming a readable session opens both tabs in the originating window and preserves setup")
             mixed = root / "chrome-bookmarks-and-encrypted-tabs"
             write_encrypted_chrome_profile(mixed, with_bookmark=True)
             run_trial(webdriver_binary, env, root / "ladybird-mixed", mixed, history_available=False)

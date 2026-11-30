@@ -61,6 +61,8 @@ if (APPLE OR (LINUX AND NOT ANDROID))
 endif()
 
 if (APPLE)
+    find_package(LibArchive REQUIRED)
+    target_link_libraries(TestUIQt PRIVATE LibArchive::LibArchive)
     list(APPEND TEST_SOURCES TestSafariImport.cpp)
 endif()
 

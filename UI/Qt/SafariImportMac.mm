@@ -222,8 +222,9 @@ static Optional<StringView> utf8_view(NSString* string)
 
 static ErrorOr<void> append_history(ReadonlyBytes bytes, Vector<BrowserImportVisit>& history)
 {
+    static constexpr char unreadable_archive_data[] = "The Safari archive contains unreadable or damaged data. Export your browsing data from Safari again, then retry the import.";
     if (bytes.is_empty())
-        return {};
+        return Error::from_string_literal(unreadable_archive_data);
     @autoreleasepool {
         auto* json = [NSData dataWithBytesNoCopy:const_cast<u8*>(bytes.data()) length:bytes.size() freeWhenDone:NO];
         auto outcome = read_safari_history(json, ^bool(NSString* url_string, NSString* title_string, i64 timestamp, i64 count) {
@@ -245,9 +246,10 @@ static ErrorOr<void> append_history(ReadonlyBytes bytes, Vector<BrowserImportVis
         });
 
         if (outcome == HistoryImportResult::InvalidFormat) {
-            // The same extension is used for history, cards, and extensions. Only a
-            // document that identifies itself as history should fail this import.
-            id document = [NSJSONSerialization JSONObjectWithData:json options:0 error:nullptr];
+            // History, cards, and extensions share the same file extension.
+            id document = [NSJSONSerialization JSONObjectWithData:json options:NSJSONReadingFragmentsAllowed error:nullptr];
+            if (!document)
+                return Error::from_string_literal(unreadable_archive_data);
             id metadata = [document isKindOfClass:NSDictionary.class] ? document[@"metadata"] : nil;
             id type = [metadata isKindOfClass:NSDictionary.class] ? metadata[@"data_type"] : nil;
             if (![type isKindOfClass:NSString.class] || ![type isEqualToString:@"history"])
