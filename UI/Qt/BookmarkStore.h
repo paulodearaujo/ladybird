@@ -7,6 +7,7 @@
 #pragma once
 
 #include <AK/ByteBuffer.h>
+#include <AK/Error.h>
 #include <AK/Function.h>
 #include <AK/HashMap.h>
 #include <AK/HashTable.h>
@@ -76,7 +77,8 @@ public:
     Optional<BookmarkItem const&> find_bookmark_by_url(URL::URL const&) const;
     Optional<BookmarkItem const&> find_item_by_id(StringView id) const;
 
-    void import_items(JsonArray const& items_array);
+    static Vector<BookmarkItem> parse_items(JsonArray const&);
+    ErrorOr<void> import_items(Vector<BookmarkItem>);
 
     void add_bookmark(URL::URL url, Optional<String> title, Optional<String> favicon_hash, Optional<String const&> target_folder_id = {});
     String add_folder(Optional<String> title, Optional<String const&> target_folder_id = {});
@@ -107,6 +109,7 @@ private:
     bool cache_favicon(String const& favicon_hash);
 
     JsonValue serialize_store() const;
+    ErrorOr<void> write_bookmarks() const;
     void persist_bookmarks();
     void notify_observers();
 

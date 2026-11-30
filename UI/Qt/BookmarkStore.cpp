@@ -8,13 +8,18 @@
 #include <AK/Enumerate.h>
 #include <AK/JsonArray.h>
 #include <AK/JsonObject.h>
+#include <AK/LexicalPath.h>
 #include <AK/Random.h>
+#include <LibCore/Directory.h>
 #include <LibCore/File.h>
 #include <LibFileSystem/FileSystem.h>
 #include <LibURL/Parser.h>
 #include <LibWebView/FaviconStore.h>
 #include <LibWebView/Utilities.h>
 #include <UI/Qt/BookmarkStore.h>
+#include <UI/Qt/StringUtils.h>
+
+#include <QSaveFile>
 
 namespace Ladybird {
 
@@ -33,7 +38,7 @@ static constexpr auto LAST_MODIFIED_KEY = "lastModified"sv;
 static constexpr auto TYPE_BOOKMARK = "bookmark"sv;
 static constexpr auto TYPE_FOLDER = "folder"sv;
 
-static Vector<BookmarkItem> parse_bookmark_items(JsonArray const& array)
+Vector<BookmarkItem> BookmarkStore::parse_items(JsonArray const& array)
 {
     Vector<BookmarkItem> items;
     items.ensure_capacity(array.size());
@@ -81,7 +86,7 @@ static Vector<BookmarkItem> parse_bookmark_items(JsonArray const& array)
         } else if (type == TYPE_FOLDER) {
             Vector<BookmarkItem> children;
             if (auto children_array = object.get_array(CHILDREN_KEY); children_array.has_value())
-                children = parse_bookmark_items(*children_array);
+                children = parse_items(*children_array);
 
             items.empend(
                 id.release_value(),
@@ -197,7 +202,7 @@ BookmarkStore BookmarkStore::create(ByteString bookmarks_path, WebView::FaviconS
     }
 
     if (auto items = bookmarks_json.value().get_array(ITEMS_KEY); items.has_value())
-        store.m_items = parse_bookmark_items(*items);
+        store.m_items = parse_items(*items);
 
     store.read_missing_favicons();
     return store;
@@ -312,11 +317,10 @@ String BookmarkStore::add_folder(Optional<String> title, Optional<String const&>
     return id;
 }
 
-void BookmarkStore::import_items(JsonArray const& items_array)
+ErrorOr<void> BookmarkStore::import_items(Vector<BookmarkItem> imported_items)
 {
-    auto imported_items = parse_bookmark_items(items_array);
     if (imported_items.is_empty())
-        return;
+        return Error::from_string_literal("No valid bookmarks to import");
 
     auto now = UnixDateTime::now();
 
@@ -330,9 +334,14 @@ void BookmarkStore::import_items(JsonArray const& items_array)
         },
     });
 
+    if (auto result = write_bookmarks(); result.is_error()) {
+        m_items.take_last();
+        return result.release_error();
+    }
+
     read_missing_favicons();
-    persist_bookmarks();
     notify_observers();
+    return {};
 }
 
 void BookmarkStore::edit_bookmark(StringView id, URL::URL url, Optional<String> title)
@@ -558,14 +567,26 @@ JsonValue BookmarkStore::serialize_store() const
     return root;
 }
 
+ErrorOr<void> BookmarkStore::write_bookmarks() const
+{
+    if (m_bookmarks_path.is_empty())
+        return {};
+
+    auto directory = LexicalPath { m_bookmarks_path }.parent();
+    TRY(Core::Directory::create(directory, Core::Directory::CreateDirectories::Yes));
+
+    QSaveFile file(qstring_from_ak_string(m_bookmarks_path.view()));
+    auto serialized = serialize_store().serialized();
+    auto data = serialized.bytes_as_string_view();
+    if (!file.open(QIODevice::WriteOnly) || file.write(data.characters_without_null_termination(), data.length()) != static_cast<qint64>(data.length()) || !file.commit())
+        return Error::from_string_literal("Could not write the bookmarks file");
+    return {};
+}
+
 void BookmarkStore::persist_bookmarks()
 {
-    auto root = serialize_store();
-
-    if (!m_bookmarks_path.is_empty()) {
-        if (auto result = WebView::write_json_file(m_bookmarks_path, root); result.is_error())
-            warnln("Unable to persist Ladybird bookmarks: {}", result.error());
-    }
+    if (auto result = write_bookmarks(); result.is_error())
+        warnln("Unable to persist Ladybird bookmarks: {}", result.error());
 }
 
 void BookmarkStore::notify_observers()

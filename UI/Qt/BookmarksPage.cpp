@@ -90,7 +90,11 @@ void BookmarksPage::import_bookmarks(JsonValue const& data)
     if (!data.is_array())
         return;
 
-    Application::bookmark_store().import_items(data.as_array());
+    auto items = BookmarkStore::parse_items(data.as_array());
+    if (auto result = Application::bookmark_store().import_items(move(items)); result.is_error()) {
+        warnln("Unable to import bookmarks: {}", result.error());
+        send_message("bookmarkImportError"_string, "Could not save the imported bookmarks."_string);
+    }
 }
 
 void BookmarksPage::export_bookmarks(JsonValue const& data)

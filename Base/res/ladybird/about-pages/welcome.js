@@ -132,6 +132,7 @@ function initialize() {
     if (initialized || !settings || !engines || !features) return;
     initialized = true;
 
+    document.querySelector("#browser-import").classList.toggle("hidden", !features.browserImport);
     document.querySelector("#tab-layout-section").classList.toggle("hidden", !features.verticalTabs);
     updateTabLayout();
     updateColorTheme();

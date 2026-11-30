@@ -114,6 +114,12 @@ section {
     box-shadow: inset 0 0 0 1px var(--separator);
 }
 
+.import-entry {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: space-between;
+}
+
 .control-row > label {
     flex: 1;
 }
@@ -152,6 +158,126 @@ footer .primary-button {
     height: 32px;
     padding: 0 18px;
     border-radius: 8px;
+}
+
+.browser-import {
+    max-width: 448px;
+}
+
+.browser-import header {
+    align-items: flex-start;
+    text-align: left;
+}
+
+.browser-import h1 {
+    margin-top: 0;
+}
+
+.browser-import fieldset {
+    gap: 0;
+    min-width: 0;
+    margin-top: 0;
+}
+
+.browser-import .import-options {
+    gap: 20px;
+    margin-top: 24px;
+}
+
+.browser-import legend {
+    margin-bottom: 8px;
+    font-weight: 600;
+}
+
+.import-sources {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.import-sources .choice-card {
+    display: flex;
+    flex: 1 0 132px;
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 12px;
+}
+
+.import-options .switch-row,
+.paste-chrome-tabs {
+    gap: 10px;
+}
+
+.import-options .switch-row:has(input:enabled),
+.paste-chrome-tabs:has(input:enabled) {
+    cursor: pointer;
+}
+
+.paste-chrome-tabs {
+    display: flex;
+    align-items: center;
+    min-height: 32px;
+}
+
+.tab-addresses {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.tab-addresses label {
+    font-weight: 600;
+}
+
+.tab-addresses textarea {
+    padding: 8px 10px;
+    color: var(--text);
+    background: var(--control);
+    border: 0;
+    border-radius: 7px;
+    font: inherit;
+    resize: vertical;
+}
+
+.tab-addresses textarea:focus-visible {
+    background: var(--page);
+    outline: none;
+    box-shadow:
+        0 0 0 1px var(--focus-edge),
+        0 0 0 3px var(--focus-ring);
+}
+
+.import-note,
+.import-feedback {
+    line-height: 1.45;
+}
+
+.import-feedback:has(h2:not(:empty), p:not(:empty)) {
+    margin-top: 16px;
+}
+
+.import-feedback:has(h2:not(:empty)) {
+    padding: 10px 12px;
+    background: var(--surface);
+    border: 1px solid var(--separator);
+    border-radius: 10px;
+}
+
+.import-feedback.error h2 {
+    color: var(--error);
+}
+
+.browser-import footer {
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 20px;
+}
+
+.browser-import .secondary-button:disabled {
+    color: var(--muted);
+    background-color: var(--control);
+    cursor: default;
 }
 
 @media (max-width: 520px) {

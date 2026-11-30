@@ -28,6 +28,8 @@ list(TRANSFORM INTERNAL_RESOURCES PREPEND "${LADYBIRD_SOURCE_DIR}/Base/res/ladyb
 set(ABOUT_PAGES
     about.html
     bookmarks.html
+    browser-import.html
+    browser-import.js
     certificate.html
     crashes.html
     downloads.html

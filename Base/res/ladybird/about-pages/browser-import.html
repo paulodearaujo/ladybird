@@ -1,0 +1,105 @@
+<!doctype html>
+<!--
+Copyright (c) 2026-present, the Ladybird developers.
+SPDX-License-Identifier: BSD-2-Clause
+-->
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Import browser data</title>
+        <link rel="icon" type="image/png" href="resource://icons/48x48/app-browser.png" />
+        <link rel="stylesheet" href="resource://ladybird/ladybird.css" />
+        <link rel="stylesheet" href="resource://ladybird/about-pages/webui.css" />
+        <link rel="stylesheet" href="resource://ladybird/about-pages/welcome.css" />
+        <script type="module" src="resource://ladybird/about-pages/browser-import.js"></script>
+    </head>
+    <body>
+        <main>
+            <form id="browser-import-form" class="browser-import" autocomplete="off">
+                <header>
+                    <h1>Import browser data</h1>
+                    <p class="muted">Copy data to Ladybird without changing your other browser.</p>
+                </header>
+                <fieldset id="import-options" class="import-options hidden" disabled>
+                    <fieldset>
+                        <legend>From</legend>
+                        <div class="import-sources">
+                            <label class="choice-card hidden">
+                                <input type="radio" name="source" value="chrome" />
+                                <span id="chrome-source-label">Google Chrome</span>
+                            </label>
+                            <label class="choice-card hidden">
+                                <input type="radio" name="source" value="safari" />
+                                Safari
+                            </label>
+                        </div>
+                    </fieldset>
+                    <fieldset>
+                        <legend>What to import</legend>
+                        <div class="switch-list">
+                            <label class="switch-row control-row">
+                                <input type="checkbox" name="bookmarks" checked /> Bookmarks
+                            </label>
+                            <label class="switch-row control-row">
+                                <input type="checkbox" name="history" checked /> Browsing history
+                            </label>
+                            <label class="switch-row control-row">
+                                <input type="checkbox" name="tabs" /> Open tabs
+                            </label>
+                        </div>
+                        <div id="chrome-tab-options" class="hidden">
+                            <label class="paste-chrome-tabs">
+                                <input type="checkbox" name="pasteChromeTabs" /> Paste tab addresses instead
+                            </label>
+                            <div id="chrome-tab-addresses" class="tab-addresses hidden">
+                                <label for="chrome-tabs-text">Chrome tab addresses</label>
+                                <p id="chrome-tabs-hint" class="muted small">
+                                    Paste addresses from a regular Chrome window, one per line.
+                                </p>
+                                <textarea
+                                    id="chrome-tabs-text"
+                                    name="chromeTabsText"
+                                    aria-describedby="chrome-tabs-hint"
+                                    rows="3"
+                                    spellcheck="false"
+                                ></textarea>
+                            </div>
+                        </div>
+                        <div id="safari-tab-addresses" class="tab-addresses hidden">
+                            <label for="safari-tabs-text">Safari tab addresses</label>
+                            <p id="safari-tabs-hint" class="muted small">
+                                Paste addresses from a regular Safari window, one per line.
+                            </p>
+                            <textarea
+                                id="safari-tabs-text"
+                                name="safariTabsText"
+                                aria-describedby="safari-tabs-hint"
+                                rows="3"
+                                spellcheck="false"
+                            ></textarea>
+                        </div>
+                    </fieldset>
+                    <p id="chrome-source-note" class="import-note muted small hidden">
+                        In Chrome, open <strong>chrome://version</strong> and find <strong>Profile Path</strong>. Select
+                        that folder when prompted.
+                    </p>
+                    <p id="safari-source-note" class="import-note muted small hidden">
+                        In Safari, choose <strong>File &gt; Export Browsing Data to File</strong> and export only the
+                        bookmarks or history you want to import. Select the ZIP file when prompted.
+                    </p>
+                </fieldset>
+                <div class="import-feedback" id="import-feedback" role="status" aria-atomic="true">
+                    <h2 id="import-feedback-title"></h2>
+                    <p id="import-feedback-detail" class="muted small description">Looking for browsers…</p>
+                </div>
+                <footer>
+                    <button id="back-to-setup" class="secondary-button" type="button">Back to setup</button>
+                    <button id="import-action" class="primary-button hidden" type="submit" disabled>
+                        Review import
+                    </button>
+                </footer>
+            </form>
+        </main>
+    </body>
+</html>

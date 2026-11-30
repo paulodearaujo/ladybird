@@ -84,6 +84,11 @@
       ]
     },
     {
+      "name": "libarchive",
+      "default-features": false,
+      "platform": "osx"
+    },
+    {
       "name": "libdwarf",
       "platform": "linux | windows | osx"
     },

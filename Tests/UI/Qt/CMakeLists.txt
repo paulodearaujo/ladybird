@@ -51,6 +51,15 @@ set(TEST_SOURCES
     TestWindowCloseCoordinator.cpp
 )
 
+if (APPLE OR (LINUX AND NOT ANDROID))
+    list(APPEND TEST_SOURCES TestChromeImport.cpp)
+    if (TARGET SQLite3::SQLite3)
+        target_link_libraries(TestUIQt PRIVATE SQLite3::SQLite3)
+    else()
+        target_link_libraries(TestUIQt PRIVATE SQLite::SQLite3)
+    endif()
+endif()
+
 # Crash reports are only saved on macOS and Linux.
 if (APPLE OR LINUX)
     list(APPEND TEST_SOURCES

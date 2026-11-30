@@ -9,6 +9,7 @@
 #include <AK/Math.h>
 #include <AK/NumericLimits.h>
 #include <AK/QuickSort.h>
+#include <AK/SaturatingMath.h>
 #include <AK/Utf8View.h>
 #include <LibDatabase/Database.h>
 #include <LibURL/Parser.h>
@@ -243,6 +244,19 @@ ErrorOr<NonnullOwnPtr<HistoryStore>> HistoryStore::create(Database::Database& da
             decayed_visit_score = excluded.decayed_visit_score,
             decayed_direct_score = excluded.decayed_direct_score,
             score_updated_at = excluded.score_updated_at;
+    )#"sv));
+    statements.upsert_imported_visit = TRY(database.prepare_statement(R"#(
+        INSERT INTO History (url, title, visit_count, last_visited_time)
+        VALUES (?, COALESCE(?, ''), ?, ?)
+        ON CONFLICT(url) DO UPDATE SET
+            title = CASE
+                WHEN excluded.title != ''
+                    AND (History.title = '' OR excluded.last_visited_time > History.last_visited_time)
+                THEN excluded.title
+                ELSE History.title
+            END,
+            visit_count = MIN(History.visit_count, ? - excluded.visit_count) + excluded.visit_count,
+            last_visited_time = MAX(History.last_visited_time, excluded.last_visited_time);
     )#"sv));
     statements.update_title = TRY(database.prepare_statement(R"#(
         UPDATE History
@@ -519,9 +533,9 @@ static double score_after_event(double score, UnixDateTime score_updated_at, Uni
     return score + AK::pow(0.5, event_age);
 }
 
-static HistoryEntry entry_after_visit(Optional<HistoryEntry> existing_entry, String const& url, Optional<String> const& title, UnixDateTime visited_at, HistoryVisitTransition transition)
+static HistoryEntry make_history_entry(String const& url, UnixDateTime visited_at)
 {
-    auto entry = existing_entry.value_or(HistoryEntry {
+    return {
         .url = url,
         .title = {},
         .favicon_png = {},
@@ -529,13 +543,22 @@ static HistoryEntry entry_after_visit(Optional<HistoryEntry> existing_entry, Str
         .last_qualifying_visit_time = {},
         .last_direct_visit_time = {},
         .score_updated_at = {},
-    });
+    };
+}
+
+static void add_visits(HistoryEntry& entry, UnixDateTime visited_at, i64 visit_count)
+{
+    entry.visit_count = saturating_add(entry.visit_count, visit_count);
+    entry.last_visited_time = max(entry.last_visited_time, visited_at);
+}
+
+static HistoryEntry entry_after_visit(Optional<HistoryEntry> existing_entry, String const& url, Optional<String> const& title, UnixDateTime visited_at, HistoryVisitTransition transition)
+{
+    auto entry = move(existing_entry).value_or_lazy_evaluated([&] { return make_history_entry(url, visited_at); });
 
     if (title.has_value() && !title->is_empty())
         entry.title = title;
-    VERIFY(entry.visit_count != NumericLimits<i64>::max());
-    ++entry.visit_count;
-    entry.last_visited_time = max(entry.last_visited_time, visited_at);
+    add_visits(entry, visited_at, 1);
 
     if (transition_updates_general_score(transition)) {
         entry.decayed_visit_score = score_after_event(entry.decayed_visit_score, entry.score_updated_at, visited_at, 30.0);
@@ -570,6 +593,28 @@ void HistoryStore::record_visit(URL::URL const& url, Optional<String> title, Uni
         visited_at.seconds_since_epoch());
 
     m_storage->record_visit(*normalized_url, title, visited_at, transition);
+}
+
+ErrorOr<void> HistoryStore::record_imported_visits(Span<ImportedHistoryVisit> visits)
+{
+    if (visits.is_empty())
+        return {};
+    if (m_is_disabled)
+        return Error::from_string_literal("Browsing history storage is disabled.");
+
+    return m_storage->record_imported_visits(visits);
+}
+
+Optional<ImportedHistoryVisit> ImportedHistoryVisit::create(URL::URL const& url, Optional<String> title, UnixDateTime time, i64 count)
+{
+    if (count <= 0)
+        return {};
+
+    auto normalized_url = normalize_url_for_history(url);
+    if (!normalized_url.has_value())
+        return {};
+
+    return ImportedHistoryVisit { normalized_url.release_value(), move(title), time, count };
 }
 
 void HistoryStore::update_title(URL::URL const& url, String const& title)
@@ -784,6 +829,20 @@ void HistoryStore::TransientStorage::record_visit(String const& url, Optional<St
     if (auto entry = m_entries.get(url); entry.has_value())
         existing_entry = *entry;
     m_entries.set(url, entry_after_visit(move(existing_entry), url, title, visited_at, transition));
+}
+
+ErrorOr<void> HistoryStore::TransientStorage::record_imported_visits(Span<ImportedHistoryVisit> visits)
+{
+    for (auto& visit : visits) {
+        auto const& url = visit.url();
+        auto& entry = m_entries.ensure(url, [&] { return make_history_entry(url, visit.time); });
+        if (visit.title.has_value() && !visit.title->is_empty()
+            && (!entry.title.has_value() || entry.title->is_empty() || visit.time > entry.last_visited_time))
+            entry.title = move(visit.title);
+
+        add_visits(entry, visit.time, visit.count());
+    }
+    return {};
 }
 
 void HistoryStore::TransientStorage::update_title(String const& url, String const& title)
@@ -1004,6 +1063,23 @@ void HistoryStore::PersistedStorage::record_visit(String const& url, Optional<St
         entry.decayed_visit_score,
         entry.decayed_direct_score,
         entry.score_updated_at);
+}
+
+ErrorOr<void> HistoryStore::PersistedStorage::record_imported_visits(Span<ImportedHistoryVisit> visits)
+{
+    return m_database->transaction([&]() -> ErrorOr<void> {
+        for (auto const& visit : visits) {
+            TRY(m_database->try_execute_statement(
+                m_statements.upsert_imported_visit,
+                {},
+                visit.url(),
+                visit.title,
+                visit.count(),
+                visit.time,
+                NumericLimits<i64>::max()));
+        }
+        return {};
+    });
 }
 
 void HistoryStore::PersistedStorage::update_title(String const& url, String const& title)
