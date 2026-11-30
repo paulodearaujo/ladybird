@@ -132,14 +132,14 @@ function updateUpdateChecks() {
 
 function showImportResult(card, result) {
     const detail = result && formatBrowserImportCounts(result);
-    if (!detail) return;
+    if (!detail) return false;
 
     card.querySelector("#import-title").textContent = "Import complete";
     card.querySelector("#import-description").textContent = detail;
     card.querySelector("a").classList.add("hidden");
     card.classList.add("import-complete");
     card.querySelector("#import-success-icon").classList.remove("hidden");
-    card.focus();
+    return true;
 }
 
 function initialize() {
@@ -166,7 +166,9 @@ function initialize() {
     updateUpdateChecks();
     setupOptions.disabled = false;
     startBrowsing.disabled = false;
-    if (features.browserImport) showImportResult(importCard, features.browserImportResult);
+    const hasImportResult = features.browserImport && showImportResult(importCard, features.browserImportResult);
+    form.classList.remove("hidden");
+    if (hasImportResult) importCard.focus({ preventScroll: true });
 }
 
 for (const input of tabLayoutInputs) {
