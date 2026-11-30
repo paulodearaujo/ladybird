@@ -102,10 +102,8 @@ static ErrorOr<JsonObject> import_bookmark(JsonObject const& source)
     return bookmark;
 }
 
-static ErrorOr<JsonArray> import_bookmarks(StringView profile)
+static ErrorOr<void> import_bookmark_file(ReadonlyBytes contents, JsonArray& bookmarks)
 {
-    static constexpr auto unreadable_bookmarks = "Cannot read the Chrome bookmark file"sv;
-    auto contents = TRY(read_import_file(child_path(profile, "Bookmarks"sv), unreadable_bookmarks));
     auto document = JsonValue::from_string({ reinterpret_cast<char const*>(contents.data()), contents.size() });
     if (document.is_error() || !document.value().is_object())
         return Error::from_string_view(INVALID_BOOKMARKS);
@@ -116,7 +114,6 @@ static ErrorOr<JsonArray> import_bookmarks(StringView profile)
     if (!roots.has_value())
         return Error::from_string_view(INVALID_BOOKMARKS);
 
-    JsonArray bookmarks;
     for (auto key : { "bookmark_bar"sv, "other"sv, "synced"sv }) {
         auto root = roots->get_object(key);
         if (!root.has_value() || root->get_string("type"sv) != "folder"sv)
@@ -127,6 +124,28 @@ static ErrorOr<JsonArray> import_bookmarks(StringView profile)
         if (!children->is_empty())
             TRY(bookmarks.append(TRY(import_bookmark(*root))));
     }
+    return {};
+}
+
+static ErrorOr<JsonArray> import_bookmarks(StringView profile)
+{
+    static constexpr auto unreadable_bookmarks = "Cannot read the Chrome bookmark file"sv;
+    JsonArray bookmarks;
+    bool found_store = false;
+    for (auto name : { "Bookmarks"sv, "AccountBookmarks"sv }) {
+        auto path = child_path(profile, name);
+        auto status = Core::System::lstat(path);
+        if (status.is_error()) {
+            if (status.error().is_errno() && status.error().code() == ENOENT)
+                continue;
+            return Error::from_string_view(unreadable_bookmarks);
+        }
+        auto contents = TRY(read_import_file(path, unreadable_bookmarks));
+        TRY(import_bookmark_file(contents.bytes(), bookmarks));
+        found_store = true;
+    }
+    if (!found_store)
+        return Error::from_string_view(unreadable_bookmarks);
     return bookmarks;
 }
 
@@ -539,7 +558,7 @@ static ErrorOr<Vector<URL::URL>> import_tabs(StringView profile)
 
 static bool has_chrome_profile_files(StringView profile)
 {
-    for (auto name : { "Preferences"sv, "Bookmarks"sv, "History"sv }) {
+    for (auto name : { "Preferences"sv, "Bookmarks"sv, "AccountBookmarks"sv, "History"sv }) {
         auto status = Core::System::lstat(child_path(profile, name));
         if (!status.is_error() && S_ISREG(status.value().st_mode))
             return true;

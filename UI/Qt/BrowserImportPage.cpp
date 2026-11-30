@@ -19,6 +19,7 @@
 #include <UI/Qt/BookmarkStore.h>
 #include <UI/Qt/BrowserImportPage.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/RemoteView.h>
 #include <UI/Qt/StringUtils.h>
 
 #if defined(AK_OS_MACOS)
@@ -149,7 +150,7 @@ void BrowserImportPage::received_message(String const& name, JsonValue const& da
             sources.set("chrome"sv, chrome == ChromeSourceAvailability::Installed);
             sources.set("chromeProfile"sv, chrome == ChromeSourceAvailability::ChooseProfile);
             sources.set("safari"sv, safari_is_installed());
-            sources.set("historyDisabled"sv, Application::browser_options().disable_sql_database == WebView::DisableSQLDatabase::Yes);
+            sources.set("historyDisabled"sv, !Application::history_store().is_persistent());
         } else {
             sources.set("privateWindow"sv, true);
         }
@@ -166,18 +167,25 @@ void BrowserImportPage::received_message(String const& name, JsonValue const& da
         send_error("Import browser data in a regular window."sv, preparing);
         return;
     }
-    if (!consume_user_activation()) {
+    auto view_id = consume_user_activation();
+    if (!view_id.has_value()) {
         send_error("Choose the import action again to continue."sv, preparing);
+        return;
+    }
+    auto* view = RemoteView::find(*view_id);
+    auto* window = view ? Application::window_for_view(*view) : nullptr;
+    if (!window || window->is_private() == WebView::IsPrivate::Yes) {
+        send_error("The import window is no longer available."sv, preparing);
         return;
     }
 
     if (preparing)
-        prepare_import(data);
+        prepare_import(*window, data);
     else
-        commit_import();
+        commit_import(*window);
 }
 
-void BrowserImportPage::prepare_import(JsonValue const& data)
+void BrowserImportPage::prepare_import(BrowserWindow& window, JsonValue const& data)
 {
     m_prepared.clear();
     if (!data.is_object()) {
@@ -203,8 +211,8 @@ void BrowserImportPage::prepare_import(JsonValue const& data)
         .history = selection.get_bool("history"sv).value_or(false),
         .tabs = selection.get_bool("tabs"sv).value_or(false),
     };
-    if (options.history && Application::browser_options().disable_sql_database == WebView::DisableSQLDatabase::Yes) {
-        send_error("Browsing history storage is disabled."sv, true);
+    if (options.history && !Application::history_store().is_persistent()) {
+        send_error("Browsing history storage is unavailable."sv, true);
         return;
     }
     if (!options.bookmarks && !options.history && !options.tabs) {
@@ -230,10 +238,10 @@ void BrowserImportPage::prepare_import(JsonValue const& data)
     }
 #endif
 
-    read_source(source, options, move(tabs));
+    read_source(window, source, options, move(tabs));
 }
 
-void BrowserImportPage::read_source(Source source, BrowserImportOptions options, Vector<URL::URL> tabs)
+void BrowserImportPage::read_source(BrowserWindow& window, Source source, BrowserImportOptions options, Vector<URL::URL> tabs)
 {
     auto chrome = source == Source::Chrome;
     auto read = read_chrome_import;
@@ -257,7 +265,7 @@ void BrowserImportPage::read_source(Source source, BrowserImportOptions options,
                 directory = default_profile.filePath();
         }
     }
-    auto* picker = new QFileDialog(Application::the().active_window_if_any(), chrome ? "Choose a Chrome profile" : "Choose a Safari export", directory);
+    auto* picker = new QFileDialog(&window, chrome ? "Choose a Chrome profile" : "Choose a Safari export", directory);
     m_picker = picker;
     picker->setAttribute(Qt::WA_DeleteOnClose);
     picker->setFileMode(chrome ? QFileDialog::Directory : QFileDialog::ExistingFile);
@@ -316,10 +324,14 @@ void BrowserImportPage::did_prepare_import(ErrorOr<PreparedImport> result, Strin
     send_message("browserImportPrepared"_string, move(summary));
 }
 
-void BrowserImportPage::commit_import()
+void BrowserImportPage::commit_import(BrowserWindow& window)
 {
     if (!m_prepared.has_value()) {
         send_error("Check the selected browsing data before importing."sv, false);
+        return;
+    }
+    if (!m_prepared->history.is_empty() && !Application::history_store().is_persistent()) {
+        send_error("Browsing history storage is unavailable."sv, false);
         return;
     }
 
@@ -344,14 +356,9 @@ void BrowserImportPage::commit_import()
         }
     }
     if (!prepared.tabs.is_empty()) {
-        auto& application = Application::the();
-        if (auto* window = application.active_window_if_any(); window && window->is_private() == WebView::IsPrivate::No) {
-            auto deferred_tab_updates = window->tab_widget().defer_tab_updates();
-            for (auto const& url : prepared.tabs)
-                window->new_tab_from_url(url, Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::end());
-        } else {
-            application.new_window(prepared.tabs);
-        }
+        auto deferred_tab_updates = window.tab_widget().defer_tab_updates();
+        for (auto const& url : prepared.tabs)
+            window.new_tab_from_url(url, Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::end());
     }
 
     send_message("browserImportResult"_string, prepared.summary());

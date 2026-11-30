@@ -85,6 +85,7 @@ public:
     // Imported aggregates do not provide navigation transitions and do not update ranking signals.
     // The store may take ownership of titles from the input.
     ErrorOr<void> record_imported_visits(Span<ImportedHistoryVisit>);
+    bool is_persistent() const { return m_storage->is_persistent(); }
 
     void update_title(URL::URL const&, String const& title);
     void update_favicon(URL::URL const&, String const& favicon_hash);
@@ -127,6 +128,7 @@ private:
         virtual ~StorageImpl() = default;
 
         virtual StringView name() = 0;
+        virtual bool is_persistent() const { return false; }
 
         virtual void record_visit(String const& url, Optional<String> const& title, UnixDateTime visited_at, HistoryVisitTransition) = 0;
         virtual ErrorOr<void> record_imported_visits(Span<ImportedHistoryVisit>) = 0;
@@ -187,6 +189,7 @@ private:
         virtual ~PersistedStorage() override;
 
         virtual StringView name() override { return "SQL"sv; }
+        virtual bool is_persistent() const override;
 
         virtual void record_visit(String const& url, Optional<String> const& title, UnixDateTime visited_at, HistoryVisitTransition) override;
         virtual ErrorOr<void> record_imported_visits(Span<ImportedHistoryVisit>) override;

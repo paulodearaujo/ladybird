@@ -6,6 +6,7 @@
 
 #include <AK/HashMap.h>
 #include <AK/NeverDestroyed.h>
+#include <LibWebView/ViewImplementation.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
 #include <LibWebView/WebUI/ApplicationWebUI.h>
@@ -57,12 +58,17 @@ void ApplicationWebUI::received_message(String name, JsonValue data)
         callbacks().on_message(m_id, move(name), move(data));
 }
 
-bool ApplicationWebUI::consume_user_activation()
+Optional<u64> ApplicationWebUI::consume_user_activation()
 {
     if (!has_client())
-        return false;
+        return {};
     auto* page = client().page(page_id());
-    return page && page->consume_transient_user_activation();
+    if (!page || page->web_ui() != this)
+        return {};
+    auto* view = page->view_if_exists();
+    if (!view || !page->consume_transient_user_activation())
+        return {};
+    return view->view_id();
 }
 
 void ApplicationWebUI::send_to_page(String const& name, JsonValue const& data)

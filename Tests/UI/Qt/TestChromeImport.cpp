@@ -256,6 +256,56 @@ TEST_CASE(chrome_import_preserves_bookmark_roots_and_nested_children)
     EXPECT(empty_folder.children.is_empty());
 }
 
+TEST_CASE(chrome_import_reads_account_bookmarks_independently)
+{
+    QTemporaryDir profile;
+    if (!profile.isValid()) {
+        FAIL("Could not create Chrome profile fixture directory");
+        return;
+    }
+    auto local_path = profile.filePath("Bookmarks");
+    auto account_path = profile.filePath("AccountBookmarks");
+    auto profile_path = path_bytes(profile.path());
+    auto write_bookmarks = [&](QString const& path, StringView title) {
+        auto contents = ByteString::formatted(R"JSON({{
+            "version": 1,
+            "roots": {{
+                "bookmark_bar": {{ "type": "folder", "name": "Bookmarks bar", "children": [
+                    {{ "type": "url", "name": "{}", "url": "https://example.test/" }}
+                ] }},
+                "other": {{ "type": "folder", "children": [] }},
+                "synced": {{ "type": "folder", "children": [] }}
+            }}
+        }})JSON",
+            title);
+        return write_fixture(path, contents.bytes());
+    };
+
+    TRY_OR_FAIL(write_bookmarks(local_path, "Local"sv));
+    TRY_OR_FAIL(write_fixture(account_path, "not JSON"sv.bytes()));
+    auto malformed = read_chrome_import(profile_path, { .bookmarks = true });
+    VERIFY(malformed.is_error());
+    EXPECT_EQ(malformed.error().string_literal(), "Invalid Chrome bookmark file"sv);
+
+    TRY_OR_FAIL(write_bookmarks(account_path, "Account"sv));
+    auto dual = TRY_OR_FAIL(read_chrome_import(profile_path, { .bookmarks = true }));
+    auto dual_items = BookmarkStore::parse_items(dual.bookmarks);
+    VERIFY(dual_items.size() == 2);
+    for (auto const& root : dual_items) {
+        EXPECT_EQ(root.folder().title, "Bookmarks bar"sv);
+        VERIFY(root.folder().children.size() == 1);
+    }
+    EXPECT_EQ(dual_items[0].folder().children[0].bookmark().title, "Local"sv);
+    EXPECT_EQ(dual_items[1].folder().children[0].bookmark().title, "Account"sv);
+
+    VERIFY(QFile::remove(local_path));
+    auto account_only = TRY_OR_FAIL(read_chrome_import(profile_path, { .bookmarks = true }));
+    auto account_items = BookmarkStore::parse_items(account_only.bookmarks);
+    VERIFY(account_items.size() == 1);
+    VERIFY(account_items[0].folder().children.size() == 1);
+    EXPECT_EQ(account_items[0].folder().children[0].bookmark().title, "Account"sv);
+}
+
 TEST_CASE(chrome_import_aggregates_history_at_microsecond_precision)
 {
     QTemporaryDir profile;

@@ -1,4 +1,5 @@
 #include <AK/JsonValue.h>
+#include <AK/Optional.h>
 #include <LibHTTP/Cache/CacheMode.h>
 #include <LibHTTP/Cookie/IncludeCredentials.h>
 #include <LibHTTP/Header.h>
@@ -133,7 +134,7 @@ endpoint HubServer
     ui_did_start() =|
     add_web_ui_page(String host, String title) =|
     send_web_ui_message(u64 web_ui_id, String name, JsonValue data) =|
-    web_ui_consume_user_activation(u64 web_ui_id) => (bool consumed)
+    web_ui_consume_user_activation(u64 web_ui_id) => (Optional<u64> view_id)
     fetch_search_suggestions(u64 request_id, String engine_name, String query, WebView::IsPrivate is_private) =|
     post_report(u64 request_id, URL::URL url, Vector<HTTP::Header> headers, ByteString body) =|
     stop_request(u64 request_id) =|

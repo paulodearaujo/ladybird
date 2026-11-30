@@ -10,6 +10,7 @@
 #include <AK/HashMap.h>
 #include <AK/JsonValue.h>
 #include <AK/NonnullOwnPtr.h>
+#include <AK/Optional.h>
 #include <AK/String.h>
 #include <LibWebView/Forward.h>
 
@@ -34,8 +35,8 @@ protected:
     u64 web_ui_id() const { return m_web_ui_id; }
     void send_message(String name, JsonValue data) const;
 
-    // Whether the user clicked in the page just now. This uses up the click, so only one action follows from it.
-    bool consume_user_activation() const;
+    // Consumes the page's transient user activation and returns the originating view ID on success.
+    Optional<u64> consume_user_activation() const;
 
 private:
     u64 m_web_ui_id { 0 };

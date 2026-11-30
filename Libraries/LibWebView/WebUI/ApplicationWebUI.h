@@ -7,6 +7,7 @@
 #pragma once
 
 #include <AK/Function.h>
+#include <AK/Optional.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/Export.h>
 #include <LibWebView/WebUI.h>
@@ -33,7 +34,7 @@ public:
     void send_to_page(String const& name, JsonValue const& data);
 
     // NB: Some actions of a page, such as opening a download, need the user's own click in it.
-    bool consume_user_activation();
+    Optional<u64> consume_user_activation();
 
 private:
     virtual void register_interfaces() override;

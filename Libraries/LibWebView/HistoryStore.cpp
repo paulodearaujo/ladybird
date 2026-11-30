@@ -1065,6 +1065,11 @@ void HistoryStore::PersistedStorage::record_visit(String const& url, Optional<St
         entry.score_updated_at);
 }
 
+bool HistoryStore::PersistedStorage::is_persistent() const
+{
+    return m_database->database_path().has_value();
+}
+
 ErrorOr<void> HistoryStore::PersistedStorage::record_imported_visits(Span<ImportedHistoryVisit> visits)
 {
     return m_database->transaction([&]() -> ErrorOr<void> {

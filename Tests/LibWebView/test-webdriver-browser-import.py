@@ -96,7 +96,7 @@ def choose_chrome_profile(profile):
     subprocess.run(["xdotool", "windowfocus", "--sync", dialog, "key", "Return"], check=True, timeout=8)
 
 
-def check_import(port, session, encrypted, *, readable=None, urls=()):
+def check_import(port, session, encrypted, *, readable=None, urls=(), history_available=True):
     def command(method, path, body=None):
         status, data, raw = helpers["request"](port, method, f"/session/{session}/{path}", body)
         assert status == 200, (path, raw)
@@ -164,7 +164,10 @@ def check_import(port, session, encrypted, *, readable=None, urls=()):
     )
     if readable is not None:
         click('input[name="bookmarks"]')
-    click('input[name="history"]')
+    history_option_visible = query('return document.querySelector(\'input[name="history"]\').closest("label").getBoundingClientRect().height > 0')
+    assert history_option_visible == history_available, "The import form offered history without persistent storage"
+    if history_available:
+        click('input[name="history"]')
     click('input[name="tabs"]')
     review_from(encrypted)
     check_encrypted_warning()
@@ -267,8 +270,12 @@ def check_import(port, session, encrypted, *, readable=None, urls=()):
         )
 
 
-def run_trial(webdriver_binary, env, profile, encrypted, *, readable=None, urls=()):
+def run_trial(webdriver_binary, env, profile, encrypted, *, readable=None, urls=(), history_available=True):
     profile.mkdir()
+    if not history_available:
+        # An existing non-database file forces Ladybird to use transient history storage.
+        (profile / "data").mkdir()
+        (profile / "data" / "History.db").write_bytes(b"Not a SQLite database." * 512)
     process, port = helpers["launch_webdriver"](webdriver_binary, "--profile-path", str(profile), "--force-cpu-painting", env=env)
     session = None
     try:
@@ -277,7 +284,7 @@ def run_trial(webdriver_binary, env, profile, encrypted, *, readable=None, urls=
         )
         assert status == 200, raw
         session = data["value"]["sessionId"]
-        check_import(port, session, encrypted, readable=readable, urls=urls)
+        check_import(port, session, encrypted, readable=readable, urls=urls, history_available=history_available)
     finally:
         try:
             if session is not None:
@@ -320,8 +327,8 @@ def run_test(webdriver_binary):
             print("PASS: encrypted tabs are unavailable; confirming a readable session opens two selected tabs and preserves setup")
             mixed = root / "chrome-bookmarks-and-encrypted-tabs"
             write_encrypted_chrome_profile(mixed, with_bookmark=True)
-            run_trial(webdriver_binary, env, root / "ladybird-mixed", mixed)
-            print("PASS: Import without tabs commits the prepared bookmark with no extra tabs or chooser")
+            run_trial(webdriver_binary, env, root / "ladybird-mixed", mixed, history_available=False)
+            print("PASS: unavailable history is hidden; the prepared bookmark imports without tabs or a second chooser")
         finally:
             http.shutdown()
             server_thread.join()

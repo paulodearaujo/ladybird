@@ -2310,7 +2310,7 @@ void Application::close_picture_in_picture_window(u64 view_id)
 }
 
 // The window that shows this view in one of its tabs, if any.
-static BrowserWindow* window_for_view(RemoteView const& view)
+BrowserWindow* Application::window_for_view(RemoteView const& view)
 {
     for (auto* widget : QApplication::topLevelWidgets()) {
         if (auto* window = as_if<BrowserWindow>(widget); window && window->tab_for_view(view))

@@ -639,7 +639,7 @@ void ConnectionFromUI::send_web_ui_message(u64 web_ui_id, String name, JsonValue
 Messages::HubServer::WebUiConsumeUserActivationResponse ConnectionFromUI::web_ui_consume_user_activation(u64 web_ui_id)
 {
     auto* web_ui = WebView::ApplicationWebUI::find(web_ui_id);
-    return web_ui && web_ui->consume_user_activation();
+    return { web_ui ? web_ui->consume_user_activation() : Optional<u64> {} };
 }
 
 Messages::HubServer::InitializeResponse ConnectionFromUI::initialize()

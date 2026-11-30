@@ -18,6 +18,8 @@ class QFileDialog;
 
 namespace Ladybird {
 
+class BrowserWindow;
+
 namespace Detail {
 struct BrowserImportPageLink;
 }
@@ -50,10 +52,10 @@ private:
     };
 
     static PreparedImport prepare_data(BrowserImportData);
-    void prepare_import(JsonValue const&);
-    void read_source(Source, BrowserImportOptions, Vector<URL::URL> tabs);
+    void prepare_import(BrowserWindow&, JsonValue const&);
+    void read_source(BrowserWindow&, Source, BrowserImportOptions, Vector<URL::URL> tabs);
     void did_prepare_import(ErrorOr<PreparedImport>, String source_name = {});
-    void commit_import();
+    void commit_import(BrowserWindow&);
     void send_error(StringView message, bool preparing, String source_name = {});
 
     WebView::IsPrivate m_is_private;
