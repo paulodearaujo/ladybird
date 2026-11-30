@@ -5,10 +5,12 @@
  */
 
 #include <AK/ByteBuffer.h>
+#include <AK/CharacterTypes.h>
 #include <AK/JsonObject.h>
 #include <AK/QuickSort.h>
 #include <AK/Random.h>
 #include <AK/ScopeGuard.h>
+#include <AK/Utf8View.h>
 #include <LibURL/Parser.h>
 #include <UI/Qt/BrowserHistoryImportMac.h>
 #include <UI/Qt/BrowserImportSources.h>
@@ -20,12 +22,69 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <QClipboard>
+#include <QGuiApplication>
+
 namespace Ladybird {
 
 static constexpr size_t MAX_ARCHIVE_SIZE = 128 * MiB;
 static constexpr size_t MAX_ARCHIVE_ENTRIES = 1024;
 static constexpr size_t MAX_MEMBER_SIZE = 64 * MiB;
 static constexpr size_t MAX_EXPANDED_SIZE = 128 * MiB;
+static constexpr size_t MAX_COPIED_TABS_SIZE = 512 * KiB;
+
+ErrorOr<Vector<URL::URL>> read_safari_copied_tabs()
+{
+    auto too_large = Error::from_string_literal("Too many copied Safari links. Copy links from a smaller Safari tab group, then review the import again.");
+    auto clipboard_text = QGuiApplication::clipboard()->text();
+    if (static_cast<size_t>(clipboard_text.size()) > MAX_COPIED_TABS_SIZE)
+        return too_large;
+    auto utf8 = clipboard_text.toUtf8();
+    StringView text { utf8.constData(), static_cast<size_t>(utf8.size()) };
+    if (text.length() > MAX_COPIED_TABS_SIZE)
+        return too_large;
+
+    Vector<URL::URL> tabs;
+    auto append_link = [&](StringView link) -> ErrorOr<void> {
+        size_t authority_start;
+        if (link.starts_with("https://"sv, CaseSensitivity::CaseInsensitive))
+            authority_start = "https://"sv.length();
+        else if (link.starts_with("http://"sv, CaseSensitivity::CaseInsensitive))
+            authority_start = "http://"sv.length();
+        else
+            return {};
+        if (link.length() == authority_start || link[authority_start] == '/')
+            return {};
+
+        Utf8View code_points { link };
+        for (auto code_point : code_points) {
+            if (is_ascii_control(code_point) || (code_point >= 0x80 && code_point <= 0x9f) || code_point == ' ' || code_point == '\\')
+                return {};
+        }
+        if (auto url = URL::Parser::basic_parse(link); url.has_value())
+            TRY(tabs.try_append(url.release_value()));
+        return {};
+    };
+
+    StringView last_line;
+    // Safari copies each tab as a blank-separated paragraph ending in its URL.
+    TRY(text.for_each_split_view('\n', SplitBehavior::KeepEmpty, [&](StringView line) -> ErrorOr<void> {
+        if (line.ends_with('\r'))
+            line = line.substring_view(0, line.length() - 1);
+        if (!line.trim(" \t"sv).is_empty()) {
+            last_line = line;
+            return {};
+        }
+        TRY(append_link(last_line));
+        last_line = {};
+        return {};
+    }));
+    TRY(append_link(last_line));
+
+    if (tabs.is_empty())
+        return Error::from_string_literal("Copy links from a regular Safari window, then review the import again.");
+    return tabs;
+}
 
 static ErrorOr<ByteBuffer> read_member(archive& reader, archive_entry& entry, size_t& expanded_size)
 {

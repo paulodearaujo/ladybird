@@ -21,6 +21,7 @@
 #include <LibWebView/DefaultBrowser.h>
 #include <LibWebView/PermissionManager.h>
 #include <LibWebView/SearchEngine.h>
+#include <LibWebView/ViewImplementation.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebUI/SettingsUI.h>
 
@@ -242,8 +243,13 @@ void SettingsUI::load_features()
     features.set("primaryPaste"_string, application.supports_clipboard_type(Application::ClipboardType::Selection));
     features.set("verticalTabs"_string, application.supports_vertical_tabs());
     features.set("geolocation"_string, Core::GeolocationProvider::is_available());
-    if (host() == "welcome"sv)
+    if (host() == "welcome"sv) {
         features.set("browserImport"sv, client().is_private() == IsPrivate::No && WebUI::page_for_host("browser-import"sv).has_value());
+        if (auto* view = view_if_exists()) {
+            if (auto const& result = view->browser_import_result(); result.has_value())
+                features.set("browserImportResult"sv, *result);
+        }
+    }
 
     async_send_message("loadFeatures"sv, move(features));
 }

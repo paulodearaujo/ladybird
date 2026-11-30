@@ -53,6 +53,7 @@ public:
 
     String const& host() const { return m_host; }
     Web::PageId page_id() const { return m_page_id; }
+    ViewImplementation* view_if_exists() const;
 
 protected:
     WebUI(WebContentClient&, Web::PageId, NonnullOwnPtr<IPC::Transport>, String host);

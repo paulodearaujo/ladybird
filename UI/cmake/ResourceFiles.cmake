@@ -29,6 +29,7 @@ set(ABOUT_PAGES
     about.html
     bookmarks.html
     browser-import.html
+    browser-import-counts.js
     browser-import.js
     certificate.html
     crashes.html

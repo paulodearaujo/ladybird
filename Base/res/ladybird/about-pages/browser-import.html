@@ -17,17 +17,19 @@ SPDX-License-Identifier: BSD-2-Clause
     <body>
         <main>
             <form id="browser-import-form" class="browser-import" autocomplete="off">
-                <header>
+                <header class="import-header">
+                    <button id="back-to-setup" class="back-link" type="button">Back to setup</button>
                     <h1>Import browser data</h1>
-                    <p class="muted">Copy data to Ladybird without changing your other browser.</p>
+                    <p class="muted">Ladybird copies your data. Your other browser stays unchanged.</p>
                 </header>
                 <fieldset id="import-options" class="import-options hidden" disabled>
-                    <fieldset>
-                        <legend>From</legend>
+                    <p id="single-source" class="hidden">Import from <strong id="source-name"></strong></p>
+                    <fieldset id="source-choices">
+                        <legend>Import from</legend>
                         <div class="import-sources">
                             <label class="choice-card hidden">
                                 <input type="radio" name="source" value="chrome" />
-                                <span id="chrome-source-label">Google Chrome</span>
+                                Chrome
                             </label>
                             <label class="choice-card hidden">
                                 <input type="radio" name="source" value="safari" />
@@ -48,56 +50,45 @@ SPDX-License-Identifier: BSD-2-Clause
                                 <input type="checkbox" name="tabs" /> Open tabs
                             </label>
                         </div>
-                        <div id="chrome-tab-options" class="hidden">
-                            <label class="paste-chrome-tabs">
-                                <input type="checkbox" name="pasteChromeTabs" /> Paste tab addresses instead
-                            </label>
-                            <div id="chrome-tab-addresses" class="tab-addresses hidden">
-                                <label for="chrome-tabs-text">Chrome tab addresses</label>
-                                <p id="chrome-tabs-hint" class="muted small">
-                                    Paste addresses from a regular Chrome window, one per line.
-                                </p>
-                                <textarea
-                                    id="chrome-tabs-text"
-                                    name="chromeTabsText"
-                                    aria-describedby="chrome-tabs-hint"
-                                    rows="3"
-                                    spellcheck="false"
-                                ></textarea>
-                            </div>
-                        </div>
-                        <div id="safari-tab-addresses" class="tab-addresses hidden">
-                            <label for="safari-tabs-text">Safari tab addresses</label>
-                            <p id="safari-tabs-hint" class="muted small">
-                                Paste addresses from a regular Safari window, one per line.
-                            </p>
-                            <textarea
-                                id="safari-tabs-text"
-                                name="safariTabsText"
-                                aria-describedby="safari-tabs-hint"
-                                rows="3"
-                                spellcheck="false"
-                            ></textarea>
-                        </div>
+                        <p id="safari-tabs-note" class="import-note hidden">
+                            The Safari export doesn’t include tabs. In a regular Safari window, Control-click the tab
+                            list or a Tab Group in the sidebar and choose <strong>Copy Links</strong>. Ladybird reads
+                            those links when you continue.
+                        </p>
                     </fieldset>
-                    <p id="chrome-source-note" class="import-note muted small hidden">
-                        In Chrome, open <strong>chrome://version</strong> and find <strong>Profile Path</strong>. Select
-                        that folder when prompted.
+                    <p id="safari-source-note" class="import-note hidden">
+                        In Safari, choose <strong>File &gt; Export Browsing Data to File</strong>. Export your selected
+                        data, then choose the ZIP file here.
                     </p>
-                    <p id="safari-source-note" class="import-note muted small hidden">
-                        In Safari, choose <strong>File &gt; Export Browsing Data to File</strong> and export only the
-                        bookmarks or history you want to import. Select the ZIP file when prompted.
-                    </p>
+                    <details id="chrome-profile-help" class="import-note hidden">
+                        <summary>Find your Chrome profile folder</summary>
+                        <p>
+                            In Chrome, open <strong>chrome://version</strong>. Select the folder shown under
+                            <strong>Profile Path</strong>.
+                        </p>
+                    </details>
                 </fieldset>
-                <div class="import-feedback" id="import-feedback" role="status" aria-atomic="true">
+                <div
+                    class="import-feedback switch-card hidden"
+                    id="import-feedback"
+                    role="region"
+                    tabindex="-1"
+                    aria-labelledby="import-feedback-title"
+                    aria-describedby="import-source-name import-feedback-detail import-omissions import-warning-detail"
+                >
                     <h2 id="import-feedback-title"></h2>
-                    <p id="import-feedback-detail" class="muted small description">Looking for browsers…</p>
+                    <p id="import-source-name" class="muted"></p>
+                    <p id="import-feedback-detail"></p>
+                    <p id="import-omissions"></p>
                 </div>
+                <div id="import-warning" class="import-feedback switch-card hidden">
+                    <h2 id="import-warning-title">Chrome tabs couldn’t be imported</h2>
+                    <p id="import-warning-detail"></p>
+                </div>
+                <p id="import-status" role="status" class="import-note">Finding browsers…</p>
                 <footer>
-                    <button id="back-to-setup" class="secondary-button" type="button">Back to setup</button>
-                    <button id="import-action" class="primary-button hidden" type="submit" disabled>
-                        Review import
-                    </button>
+                    <button id="edit-import" class="secondary-button hidden" type="button">Change choices</button>
+                    <button id="import-action" class="primary-button hidden" type="submit" disabled></button>
                 </footer>
             </form>
         </main>

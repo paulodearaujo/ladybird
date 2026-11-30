@@ -60,6 +60,10 @@ if (APPLE OR (LINUX AND NOT ANDROID))
     endif()
 endif()
 
+if (APPLE)
+    list(APPEND TEST_SOURCES TestSafariImport.cpp)
+endif()
+
 # Crash reports are only saved on macOS and Linux.
 if (APPLE OR LINUX)
     list(APPEND TEST_SOURCES

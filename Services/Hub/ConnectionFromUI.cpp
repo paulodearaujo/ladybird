@@ -601,10 +601,39 @@ void ConnectionFromUI::add_web_ui_page(String host, String title)
     WebView::WebUI::add_application_page(move(host), move(title));
 }
 
+static bool is_nonempty_browser_import_result(JsonValue const& data)
+{
+    if (!data.is_object())
+        return false;
+
+    auto const& result = data.as_object();
+    constexpr auto count_keys = to_array<StringView>({ "bookmarks"sv, "bookmarkFolders"sv, "history"sv, "tabs"sv });
+    if (result.size() != count_keys.size())
+        return false;
+
+    bool has_imported_items = false;
+    for (auto key : count_keys) {
+        auto count = result.get_u64(key);
+        if (!count.has_value())
+            return false;
+        if (*count > 0)
+            has_imported_items = true;
+    }
+    return has_imported_items;
+}
+
 void ConnectionFromUI::send_web_ui_message(u64 web_ui_id, String name, JsonValue data)
 {
-    if (auto* web_ui = WebView::ApplicationWebUI::find(web_ui_id))
-        web_ui->send_to_page(name, data);
+    auto* web_ui = WebView::ApplicationWebUI::find(web_ui_id);
+    if (!web_ui)
+        return;
+
+    if (web_ui->host() == "browser-import"sv && name == "browserImportResult"sv && is_nonempty_browser_import_result(data)) {
+        if (auto* view = web_ui->view_if_exists(); view && view->is_private() == WebView::IsPrivate::No)
+            view->set_browser_import_result(data.as_object());
+    }
+
+    web_ui->send_to_page(name, data);
 }
 
 Messages::HubServer::WebUiConsumeUserActivationResponse ConnectionFromUI::web_ui_consume_user_activation(u64 web_ui_id)

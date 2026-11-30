@@ -31,11 +31,14 @@ namespace Ladybird {
 
 static constexpr i64 CHROME_UNIX_EPOCH_USEC = 11'644'473'600'000'000;
 static constexpr auto INVALID_BOOKMARKS = "Invalid Chrome bookmark file"sv;
-static constexpr auto INVALID_SESSION = "Invalid Chrome tab session. Unselect Open tabs or paste the tab links instead."sv;
-static constexpr auto UNSUPPORTED_SESSION = "Unsupported Chrome tab session format. Unselect Open tabs or paste the tab links instead."sv;
-static constexpr auto ENCRYPTED_SESSION = "Chrome has encrypted its tab session. Unselect Open tabs or paste the tab links instead."sv;
-static constexpr auto UNREADABLE_SESSION = "Cannot read the Chrome tab session. Unselect Open tabs or paste the tab links instead."sv;
+static constexpr auto INVALID_SESSION = "The saved Chrome tab session is malformed."sv;
+static constexpr auto UNSUPPORTED_SESSION = "Ladybird does not support this Chrome tab session format."sv;
+static constexpr auto ENCRYPTED_SESSION = "Chrome encrypted the saved session."sv;
+static constexpr auto UNREADABLE_SESSION = "Cannot read the Chrome tab session."sv;
+static constexpr auto NO_SAVED_SESSION = "This Chrome profile has no saved tab session."sv;
+static constexpr auto NO_IMPORTABLE_TABS = "The saved Chrome session has no importable tabs from regular Chrome windows."sv;
 static constexpr auto UNREADABLE_HISTORY = "Cannot read Chrome history. Close Chrome and choose its profile again."sv;
+static constexpr Array CHROME_SESSION_DIRECTORIES { "Sessions"sv, "Sessions_Encrypted"sv };
 
 static ByteString child_path(StringView directory, StringView name)
 {
@@ -473,6 +476,9 @@ static ErrorOr<Vector<URL::URL>> parse_session(ReadonlyBytes bytes)
         if (url.has_value() && url->scheme().is_one_of("http"sv, "https"sv))
             TRY(open_tabs.try_append({ tab.window_id, tab.visual_index, id, url.release_value() }));
     }
+    if (open_tabs.is_empty())
+        return Error::from_string_view(NO_IMPORTABLE_TABS);
+
     quick_sort(open_tabs, [](auto const& a, auto const& b) {
         if (a.window_id != b.window_id)
             return a.window_id < b.window_id;
@@ -493,7 +499,7 @@ static ErrorOr<Vector<URL::URL>> import_tabs(StringView profile)
     ByteString newest_file;
     u64 newest_timestamp = 0;
     bool encrypted = false;
-    for (auto directory_name : { "Sessions"sv, "Sessions_Encrypted"sv }) {
+    for (auto directory_name : CHROME_SESSION_DIRECTORIES) {
         auto directory = child_path(profile, directory_name);
         auto status = Core::System::lstat(directory);
         if (status.is_error()) {
@@ -520,7 +526,7 @@ static ErrorOr<Vector<URL::URL>> import_tabs(StringView profile)
             return Error::from_string_view(UNREADABLE_SESSION);
     }
     if (newest_file.is_empty())
-        return Vector<URL::URL> {};
+        return Error::from_string_view(NO_SAVED_SESSION);
     if (encrypted) {
         auto status = Core::System::lstat(newest_file);
         if (status.is_error() || !S_ISREG(status.value().st_mode))
@@ -529,6 +535,21 @@ static ErrorOr<Vector<URL::URL>> import_tabs(StringView profile)
     }
     auto contents = TRY(read_import_file(newest_file, UNREADABLE_SESSION));
     return parse_session(contents.bytes());
+}
+
+static bool has_chrome_profile_files(StringView profile)
+{
+    for (auto name : { "Preferences"sv, "Bookmarks"sv, "History"sv }) {
+        auto status = Core::System::lstat(child_path(profile, name));
+        if (!status.is_error() && S_ISREG(status.value().st_mode))
+            return true;
+    }
+    for (auto name : CHROME_SESSION_DIRECTORIES) {
+        auto status = Core::System::lstat(child_path(profile, name));
+        if (!status.is_error() && S_ISDIR(status.value().st_mode))
+            return true;
+    }
+    return false;
 }
 
 ErrorOr<BrowserImportData> read_chrome_import(ByteString const& profile_path, BrowserImportOptions options)
@@ -543,12 +564,23 @@ ErrorOr<BrowserImportData> read_chrome_import(ByteString const& profile_path, Br
         return Error::from_string_literal("Cannot read the Chrome profile folder");
 
     BrowserImportData data;
-    if (options.tabs)
-        data.tabs = TRY(import_tabs(profile));
     if (options.bookmarks)
         data.bookmarks = TRY(import_bookmarks(profile));
     if (options.history)
         data.history = TRY(import_history(profile));
+    if (options.tabs) {
+        auto tabs = import_tabs(profile);
+        if (tabs.is_error()) {
+            auto error = tabs.release_error();
+            if (error.kind() != Error::Kind::StringLiteral)
+                return error;
+            if (!options.bookmarks && !options.history && !has_chrome_profile_files(profile))
+                return Error::from_string_literal("Choose a Chrome profile folder, such as Default or Profile 1.");
+            data.tabs_unavailable = error.string_literal();
+        } else {
+            data.tabs = tabs.release_value();
+        }
+    }
     return data;
 }
 

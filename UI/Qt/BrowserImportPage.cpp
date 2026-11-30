@@ -14,7 +14,6 @@
 #    include <gio/gdesktopappinfo.h>
 #endif
 #include <LibThreading/ThreadPool.h>
-#include <LibURL/Parser.h>
 #include <LibWebView/HistoryStore.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BookmarkStore.h>
@@ -26,7 +25,9 @@
 #    import <AppKit/AppKit.h>
 #endif
 
+#include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QStandardPaths>
 
 namespace Ladybird {
@@ -72,25 +73,6 @@ static bool safari_is_installed()
 #endif
 }
 
-static ErrorOr<Vector<URL::URL>> parse_tab_links(StringView links)
-{
-    if (links.length() > 512 * KiB)
-        return Error::from_string_literal("The list of links is too large. Choose fewer open tabs.");
-
-    Vector<URL::URL> tabs;
-    TRY(links.for_each_split_view('\n', SplitBehavior::Nothing, [&](StringView line) -> ErrorOr<void> {
-        auto address = line.trim_whitespace();
-        if (address.is_empty())
-            return {};
-        auto url = URL::Parser::basic_parse(address);
-        if (!url.has_value() || !url->scheme().is_one_of("http"sv, "https"sv))
-            return Error::from_string_literal("Use one web address per line to import open tabs.");
-        TRY(tabs.try_append(url.release_value()));
-        return {};
-    }));
-    return tabs;
-}
-
 static void count_bookmark_items(Vector<BookmarkItem> const& items, size_t& bookmarks, size_t& folders)
 {
     for (auto const& item : items) {
@@ -109,6 +91,7 @@ BrowserImportPage::PreparedImport BrowserImportPage::prepare_data(BrowserImportD
         .bookmarks = BookmarkStore::parse_items(data.bookmarks),
         .history = move(data.history),
         .tabs = move(data.tabs),
+        .tabs_unavailable = data.tabs_unavailable,
     };
     count_bookmark_items(prepared.bookmarks, prepared.bookmark_count, prepared.bookmark_folder_count);
 
@@ -230,25 +213,22 @@ void BrowserImportPage::prepare_import(JsonValue const& data)
     }
 
     Vector<URL::URL> tabs;
-    if (options.tabs) {
-        auto links = selection.get_string("tabsText"sv).value_or(String {});
-        auto parsed_tabs = parse_tab_links(links.bytes_as_string_view());
+#if defined(AK_OS_MACOS)
+    if (source == Source::Safari && options.tabs) {
+        auto parsed_tabs = read_safari_copied_tabs();
         if (parsed_tabs.is_error()) {
             did_prepare_import(parsed_tabs.release_error());
             return;
         }
         tabs = parsed_tabs.release_value();
-        if (source == Source::Safari && tabs.is_empty()) {
-            send_error("Paste the links to the Safari tabs you want to import."sv, true);
-            return;
-        }
-        options.tabs = tabs.is_empty();
+        options.tabs = false;
     }
 
     if (!options.bookmarks && !options.history && !options.tabs) {
         did_prepare_import(prepare_data({ .bookmarks = {}, .history = {}, .tabs = move(tabs) }));
         return;
     }
+#endif
 
     read_source(source, options, move(tabs));
 }
@@ -271,6 +251,11 @@ void BrowserImportPage::read_source(Source source, BrowserImportOptions options,
         else
             directory = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/google-chrome";
 #endif
+        if (!directory.isEmpty()) {
+            QFileInfo default_profile(directory + "/Default");
+            if (default_profile.isDir() && !default_profile.isSymLink())
+                directory = default_profile.filePath();
+        }
     }
     auto* picker = new QFileDialog(Application::the().active_window_if_any(), chrome ? "Choose a Chrome profile" : "Choose a Safari export", directory);
     m_picker = picker;
@@ -281,16 +266,19 @@ void BrowserImportPage::read_source(Source source, BrowserImportOptions options,
 
     m_picker_connection = QObject::connect(picker, &QDialog::finished, picker, [this, picker, read, options, tabs = move(tabs)](int result) mutable {
         m_picker.clear();
-        if (result != QDialog::Accepted || picker->selectedFiles().isEmpty()) {
+        auto files = picker->selectedFiles();
+        if (result != QDialog::Accepted || files.isEmpty()) {
             JsonObject response;
             response.set("cancelled"sv, true);
             send_message("browserImportPrepared"_string, move(response));
             return;
         }
 
-        auto path = ak_byte_string_from_qstring(picker->selectedFiles().first());
+        auto const& selection = files.first();
+        auto path = ak_byte_string_from_qstring(selection);
+        auto source_name = ak_string_from_qstring(QFileInfo(QDir::cleanPath(selection)).fileName());
         m_reading = true;
-        Threading::ThreadPool::the().submit([link = m_link, event_loop = Core::EventLoop::current_weak(), read, options, path = move(path), tabs = move(tabs)]() mutable {
+        Threading::ThreadPool::the().submit([link = m_link, event_loop = Core::EventLoop::current_weak(), read, options, path = move(path), source_name = move(source_name), tabs = move(tabs)]() mutable {
             auto prepared = [&]() -> ErrorOr<PreparedImport> {
                 auto data = TRY(read(path, options));
                 if (!tabs.is_empty())
@@ -298,9 +286,9 @@ void BrowserImportPage::read_source(Source source, BrowserImportOptions options,
                 return prepare_data(move(data));
             }();
             if (auto loop = event_loop->take()) {
-                loop->deferred_invoke([link = move(link), prepared = move(prepared)]() mutable {
+                loop->deferred_invoke([link = move(link), prepared = move(prepared), source_name = move(source_name)]() mutable {
                     if (link->page)
-                        link->page->did_prepare_import(move(prepared));
+                        link->page->did_prepare_import(move(prepared), move(source_name));
                 });
             }
         });
@@ -308,17 +296,21 @@ void BrowserImportPage::read_source(Source source, BrowserImportOptions options,
     picker->open();
 }
 
-void BrowserImportPage::did_prepare_import(ErrorOr<PreparedImport> result)
+void BrowserImportPage::did_prepare_import(ErrorOr<PreparedImport> result, String source_name)
 {
     m_reading = false;
     if (result.is_error()) {
         auto error = result.release_error();
-        send_error(error.kind() == Error::Kind::StringLiteral ? error.string_literal() : "Could not read the selected browsing data."sv, true);
+        send_error(error.kind() == Error::Kind::StringLiteral ? error.string_literal() : "Could not read the selected browsing data."sv, true, move(source_name));
         return;
     }
 
     auto prepared = result.release_value();
     auto summary = prepared.summary();
+    if (!source_name.is_empty())
+        summary.set("sourceName"sv, move(source_name));
+    if (!prepared.tabs_unavailable.is_empty())
+        summary.set("tabsUnavailable"sv, MUST(String::from_utf8(prepared.tabs_unavailable)));
     if (!prepared.bookmarks.is_empty() || !prepared.history.is_empty() || !prepared.tabs.is_empty())
         m_prepared = move(prepared);
     send_message("browserImportPrepared"_string, move(summary));
@@ -365,10 +357,12 @@ void BrowserImportPage::commit_import()
     send_message("browserImportResult"_string, prepared.summary());
 }
 
-void BrowserImportPage::send_error(StringView message, bool preparing)
+void BrowserImportPage::send_error(StringView message, bool preparing, String source_name)
 {
     JsonObject result;
     result.set("error"sv, MUST(String::from_utf8(message)));
+    if (!source_name.is_empty())
+        result.set("sourceName"sv, move(source_name));
     send_message(preparing ? "browserImportPrepared"_string : "browserImportResult"_string, move(result));
 }
 

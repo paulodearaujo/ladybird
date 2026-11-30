@@ -4,9 +4,14 @@
 #
 # SPDX-License-Identifier: BSD-2-Clause
 
+"""Run with Linux Qt under a private Xvfb display (`xvfb-run -a`); requires xdotool."""
+
 import argparse
 import http.server
+import json
+import os
 import runpy
+import struct
 import subprocess
 import tempfile
 import threading
@@ -14,6 +19,9 @@ import time
 from pathlib import Path
 
 helpers = runpy.run_path(str(Path(__file__).with_name("test-webdriver-delete-session.py")))
+
+BOOKMARK_TITLE = "Imported bookmark fixture"
+BOOKMARK_URL = "https://example.test/imported"
 
 
 class TabFixture(http.server.BaseHTTPRequestHandler):
@@ -35,7 +43,60 @@ def wait_for(check, description):
         time.sleep(0.05)
 
 
-def check_import(port, session, urls):
+def write_chrome_sessions(root, urls):
+    def record(command, payload):
+        return struct.pack("<HB", 1 + len(payload), command) + payload
+
+    def fields(command, *values):
+        return record(command, struct.pack(f"<{len(values)}i", *values))
+
+    def navigation(tab, index, url):
+        address = url.encode("ascii")
+        # Chromium's Pickle stores a length-prefixed URL padded to four bytes.
+        payload = struct.pack("<iii", tab, index, len(address)) + address + b"\0" * (-len(address) % 4)
+        payload += struct.pack("<ii4sii", 0, 4, b"blob", 0, 1)
+        return record(6, struct.pack("<i", len(payload)) + payload)
+
+    session = b"SNSS" + struct.pack("<i", 3) + fields(9, 1, 0)
+    for tab, url in enumerate(urls, start=1):
+        session += fields(0, 1, tab) + fields(2, tab, tab - 1) + fields(7, tab, 1)
+        session += navigation(tab, 0, f"{url}/previous") + navigation(tab, 1, url)
+    session += fields(255)  # Initial-state marker required for an SNSS v3 session.
+
+    readable = root / "chrome-readable"
+    (readable / "Sessions").mkdir(parents=True)
+    (readable / "Sessions" / "Session_10").write_bytes(session)
+    return readable
+
+
+def write_encrypted_chrome_profile(profile, *, with_bookmark=False):
+    (profile / "Sessions_Encrypted").mkdir(parents=True)
+    (profile / "Sessions_Encrypted" / "Session_11").write_bytes(b"SNSS" + struct.pack("<i", 5))
+    if with_bookmark:
+        bookmark = {"type": "url", "name": BOOKMARK_TITLE, "url": BOOKMARK_URL}
+        roots = {
+            "bookmark_bar": {"type": "folder", "name": "Bookmarks bar", "children": [bookmark]},
+            "other": {"type": "folder", "name": "Other bookmarks", "children": []},
+            "synced": {"type": "folder", "name": "Mobile bookmarks", "children": []},
+        }
+        (profile / "Bookmarks").write_text(json.dumps({"version": 1, "roots": roots}), encoding="utf-8")
+
+
+def choose_chrome_profile(profile):
+    dialog = subprocess.check_output(
+        ["xdotool", "search", "--sync", "--onlyvisible", "--name", "^Choose a Chrome profile$"], text=True, timeout=8
+    ).strip()
+    assert dialog.isdecimal(), f"Expected one Chrome profile chooser, got {dialog!r}"
+    # Use XTEST on the focused chooser, not the browser page or the desktop's active window.
+    subprocess.run(
+        ["xdotool", "windowfocus", "--sync", dialog, "key", "ctrl+a", "type", str(profile)],
+        check=True,
+        timeout=8,
+    )
+    subprocess.run(["xdotool", "windowfocus", "--sync", dialog, "key", "Return"], check=True, timeout=8)
+
+
+def check_import(port, session, encrypted, *, readable=None, urls=()):
     def command(method, path, body=None):
         status, data, raw = helpers["request"](port, method, f"/session/{session}/{path}", body)
         assert status == 200, (path, raw)
@@ -50,10 +111,40 @@ def check_import(port, session, urls):
     def click(selector):
         command("POST", f"element/{element(selector)}/click", {})
 
+    def text(selector):
+        return query(f"return document.querySelector({selector!r})?.textContent.trim()")
+
+    def review_from(profile):
+        wait_for(
+            lambda: text("#import-action") == "Choose Chrome profile…"
+            and query('return document.querySelector("#import-action:enabled") !== null'),
+            "The Chrome action did not offer to choose a profile",
+        )
+        click("#import-action")
+        choose_chrome_profile(profile)
+
+    def check_encrypted_warning():
+        wait_for(
+            lambda: query("""
+                const detail = document.querySelector(%r);
+                const message = detail?.textContent;
+                return detail?.getBoundingClientRect().height > 0
+                    && message.includes("Chrome encrypted")
+                    && message.includes("Reopen the tabs you want in Ladybird");
+            """ % ("#import-warning-detail" if readable is None else "#import-feedback-detail")),
+            "The encrypted session did not explain how to reopen tabs in Ladybird",
+        )
+        assert command("GET", "url") == "about:browser-import", "The encrypted session left browser import"
+        assert set(command("GET", "window/handles")) == before, "The encrypted session opened a tab"
+
     command("POST", "url", {"url": "about:welcome"})
     wait_for(
-        lambda: query('return innerHeight > 100 && document.querySelector("#browser-import a")?.getBoundingClientRect().height > 0'),
-        "The macOS onboarding page did not offer browser import",
+        lambda: query("""
+            const link = document.querySelector("#browser-import a");
+            return innerHeight > 100 && document.querySelector("#setup-options:enabled") !== null
+                && link?.getBoundingClientRect().height > 0 && getComputedStyle(link).visibility === "visible";
+        """),
+        "The onboarding page did not offer browser import",
     )
     selected_color = 'input[name="color-theme"][value="saffron"]'
     click(f"label:has({selected_color})")
@@ -63,84 +154,177 @@ def check_import(port, session, urls):
     )
     original_tab = command("GET", "window")
     before = set(command("GET", "window/handles"))
+
     click('#browser-import a[href="about:browser-import"]')
     wait_for(lambda: command("GET", "url") == "about:browser-import", "The original tab did not reach browser import")
-    safari_card = 'label:has(input[name="source"][value="safari"])'
     wait_for(
-        lambda: query(f"return document.querySelector({safari_card!r})?.getBoundingClientRect().height > 0"),
-        "The Safari choice did not become visible",
+        lambda: query('''return document.querySelector('input[name="source"][value="chrome"]')?.checked === true;''')
+        and text("#source-name") == "Chrome",
+        "The setup page did not identify Chrome as the selected source",
     )
-    click(safari_card)
-    click('input[name="bookmarks"]')
+    if readable is not None:
+        click('input[name="bookmarks"]')
     click('input[name="history"]')
     click('input[name="tabs"]')
-    links = f"element/{element('#safari-tabs-text')}"
-    command("POST", f"{links}/value", {"text": "not a web address"})
-    click("#import-action")
-    wait_for(
-        lambda: "one web address per line" in (query('return document.querySelector("#import-feedback-detail")?.textContent') or ""),
-        "The browser did not report invalid links during preparation",
-    )
-    assert set(command("GET", "window/handles")) == before, "The rejected selection opened a tab"
-    command("POST", f"{links}/clear", {})
-    command("POST", f"{links}/value", {"text": "\n".join(urls)})
-    click("#import-action")
-    wait_for(
-        lambda: query('return document.querySelector("#import-feedback-title")?.textContent.trim()') == "Ready to import",
-        "The browser did not prepare the selected tabs",
-    )
-    assert set(command("GET", "window/handles")) == before, "Preparing the import opened tabs before consent"
+    review_from(encrypted)
+    check_encrypted_warning()
 
-    click("#import-action")
-    wait_for(
-        lambda: query('return document.querySelector("#import-feedback-title")?.textContent.trim()') == "Import complete",
-        "The browser did not confirm the tab import",
-    )
+    if readable is not None:
+        assert text("#import-feedback-title") == "Chrome tabs couldn’t be imported"
+        assert text("#import-action") == "Choose Chrome profile…", "A tabs-only failure offered a commit"
+        review_from(readable)
+        expected_summary = "2 open tabs."
+        expected_action = "Import 2 tabs"
+        reviewed_profile = readable
+    else:
+        expected_summary = "1 bookmark and 1 bookmark folder."
+        expected_action = "Import without tabs"
+        reviewed_profile = encrypted
+
+    try:
+        wait_for(
+            lambda: text("#import-source-name") == reviewed_profile.name
+            and text("#import-action") == expected_action
+            and query('return document.querySelector("#import-action:enabled") !== null'),
+            "The browser did not show the reviewed profile basename and expected commit action",
+        )
+    except AssertionError as error:
+        feedback = query('return document.querySelector("#import-feedback")?.innerText.trim()')
+        raise AssertionError(f"{error}; feedback: {feedback!r}") from error
+    assert command("GET", "url") == "about:browser-import", "Review left browser import before consent"
+    assert set(command("GET", "window/handles")) == before, "Preparing the import opened tabs before consent"
+    assert expected_summary in query('return document.querySelector("#import-feedback").innerText')
+    if readable is not None:
+        assert text("#import-feedback-title") == "Ready to import"
+    else:
+        # Confirmation must use the prepared bookmark rather than reopening or rereading the Chrome profile.
+        (encrypted / "Bookmarks").unlink()
+
+    def check_welcome_result():
+        wait_for(
+            lambda: command("GET", "url") == "about:welcome",
+            "The original tab did not return to the exact setup URL",
+        )
+        wait_for(
+            lambda: query(f"""
+                const card = document.querySelector("#browser-import");
+                return card?.querySelector("#import-title")?.textContent.trim() === "Import complete"
+                    && card.querySelector("#import-description")?.textContent.trim() === {expected_summary!r}
+                    && card.querySelector("a").getBoundingClientRect().height === 0
+                    && document.querySelector({selected_color!r})?.checked === true;
+            """),
+            f"Setup did not show {expected_summary!r}, hide the import link, and preserve Saffron",
+        )
+        assert command("GET", "window") == original_tab, "Import success did not return in the original tab"
+
+    if readable is not None:
+        # Use native keyboard input so committing exercises transient user activation.
+        window = subprocess.check_output(
+            ["xdotool", "search", "--sync", "--onlyvisible", "--name", "^Import browser data - Ladybird$"],
+            text=True,
+            timeout=8,
+        ).strip()
+        assert window.isdecimal(), f"Expected one browser import window, got {window!r}"
+
+        def wait_for_focus(element_id):
+            wait_for(
+                lambda: query("return document.activeElement?.id") == element_id,
+                f"Keyboard focus did not reach #{element_id}",
+            )
+
+        wait_for_focus("import-feedback")
+        for element_id in ("edit-import", "import-action"):
+            subprocess.run(
+                ["xdotool", "windowfocus", "--sync", window, "key", "--clearmodifiers", "Tab"], check=True, timeout=8
+            )
+            wait_for_focus(element_id)
+        subprocess.run(
+            ["xdotool", "windowfocus", "--sync", window, "key", "--clearmodifiers", "Return"], check=True, timeout=8
+        )
+    else:
+        click("#import-action")
+    check_welcome_result()
     wait_for(lambda: len(set(command("GET", "window/handles")) - before) == len(urls), "The browser did not open the selected tabs")
+    handles = set(command("GET", "window/handles"))
+    assert before <= handles and len(handles - before) == len(urls), handles
     actual_urls = set()
-    for handle in set(command("GET", "window/handles")) - before:
+    for handle in handles - before:
         command("POST", "window", {"handle": handle})
         wait_for(lambda: command("GET", "url") in urls, "An imported tab did not load a selected link")
         actual_urls.add(command("GET", "url"))
     assert actual_urls == set(urls), actual_urls
     command("POST", "window", {"handle": original_tab})
-    click("#back-to-setup")
-    wait_for(lambda: command("GET", "url") == "about:welcome", "The original tab did not return to setup")
-    wait_for(
-        lambda: query(f"return document.querySelector({selected_color!r})?.checked === true"),
-        "The selected setup color was lost on return from import",
-    )
+    command("POST", "refresh", {})
+    check_welcome_result()
+    assert set(command("GET", "window/handles")) == handles, "Reloading setup changed the open tabs"
+
+    if readable is None:
+        command("POST", "url", {"url": "about:bookmarks"})
+        command("POST", f"element/{element('#search-input')}/value", {"text": BOOKMARK_TITLE})
+        wait_for(
+            lambda: text(f'#rows a[href="{BOOKMARK_URL}"]') == BOOKMARK_TITLE,
+            "The reviewed bookmark was not committed to Ladybird",
+        )
+
+
+def run_trial(webdriver_binary, env, profile, encrypted, *, readable=None, urls=()):
+    profile.mkdir()
+    process, port = helpers["launch_webdriver"](webdriver_binary, "--profile-path", str(profile), "--force-cpu-painting", env=env)
+    session = None
+    try:
+        status, data, raw = helpers["request"](
+            port, "POST", "/session", {"capabilities": {"alwaysMatch": {"ladybird:headless": False}}}
+        )
+        assert status == 200, raw
+        session = data["value"]["sessionId"]
+        check_import(port, session, encrypted, readable=readable, urls=urls)
+    finally:
+        try:
+            if session is not None:
+                helpers["request"](port, "DELETE", f"/session/{session}")
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
 
 def run_test(webdriver_binary):
-    # This test uses the Qt frontend and needs a macOS desktop session.
-    with tempfile.TemporaryDirectory() as profile, helpers["LocalHTTPServer"](("127.0.0.1", 0), TabFixture) as http:
+    # An isolated desktop entry exposes the Chrome source without using installed Chrome profiles.
+    with tempfile.TemporaryDirectory() as tmp, helpers["LocalHTTPServer"](("127.0.0.1", 0), TabFixture) as http:
+        root = Path(tmp)
+        runtime = root / "runtime"
+        runtime.mkdir(mode=0o700)
+        data_home = root / "data"
+        desktop_entries = data_home / "applications"
+        desktop_entries.mkdir(parents=True)
+        (desktop_entries / "google-chrome.desktop").write_text("[Desktop Entry]\nType=Application\nName=Google Chrome\nExec=/bin/true\n", encoding="utf-8")
+        env = {
+            **os.environ,
+            "QT_QPA_PLATFORM": "xcb",
+            "QT_QPA_PLATFORMTHEME": "",
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "XDG_DATA_HOME": str(data_home),
+            "XDG_RUNTIME_DIR": str(runtime),
+        }
         server_thread = threading.Thread(target=http.serve_forever, daemon=True)
         server_thread.start()
-        urls = [f"http://127.0.0.1:{http.server_port}/{name}" for name in ("first", "second")]
-        process, port = helpers["launch_webdriver"](webdriver_binary, "--profile-path", profile)
-        session = None
         try:
-            status, data, raw = helpers["request"](
-                port, "POST", "/session", {"capabilities": {"alwaysMatch": {"ladybird:headless": False}}}
-            )
-            assert status == 200, raw
-            session = data["value"]["sessionId"]
-            check_import(port, session, urls)
-            print("PASS: preparing import leaves tabs unchanged; confirming opens the selected tabs and preserves setup")
+            urls = [f"http://127.0.0.1:{http.server_port}/{name}" for name in ("first", "second")]
+            readable = write_chrome_sessions(root, urls)
+            encrypted = root / "chrome-encrypted"
+            write_encrypted_chrome_profile(encrypted)
+            run_trial(webdriver_binary, env, root / "ladybird-tabs", encrypted, readable=readable, urls=urls)
+            print("PASS: encrypted tabs are unavailable; confirming a readable session opens two selected tabs and preserves setup")
+            mixed = root / "chrome-bookmarks-and-encrypted-tabs"
+            write_encrypted_chrome_profile(mixed, with_bookmark=True)
+            run_trial(webdriver_binary, env, root / "ladybird-mixed", mixed)
+            print("PASS: Import without tabs commits the prepared bookmark with no extra tabs or chooser")
         finally:
-            try:
-                if session is not None:
-                    helpers["request"](port, "DELETE", f"/session/{session}")
-            finally:
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-                http.shutdown()
-                server_thread.join()
+            http.shutdown()
+            server_thread.join()
 
 
 if __name__ == "__main__":

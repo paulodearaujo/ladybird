@@ -4,128 +4,176 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+import { formatBrowserImportCounts } from "./browser-import-counts.js";
+
 const form = document.querySelector("#browser-import-form");
-const { source, bookmarks, history, tabs, pasteChromeTabs, chromeTabsText, safariTabsText } = form.elements;
+const { source, bookmarks, history, tabs } = form.elements;
 const options = document.querySelector("#import-options");
-const chromeTabOptions = document.querySelector("#chrome-tab-options");
-const chromeTabAddresses = document.querySelector("#chrome-tab-addresses");
-const safariTabAddresses = document.querySelector("#safari-tab-addresses");
-const chromeSourceLabel = document.querySelector("#chrome-source-label");
-const chromeSourceNote = document.querySelector("#chrome-source-note");
+const safariTabsNote = document.querySelector("#safari-tabs-note");
 const safariSourceNote = document.querySelector("#safari-source-note");
+const chromeProfileHelp = document.querySelector("#chrome-profile-help");
 const backToSetup = document.querySelector("#back-to-setup");
+const editChoices = document.querySelector("#edit-import");
 const action = document.querySelector("#import-action");
+const status = document.querySelector("#import-status");
 const feedback = document.querySelector("#import-feedback");
 const feedbackTitle = document.querySelector("#import-feedback-title");
 const feedbackDetail = document.querySelector("#import-feedback-detail");
+const sourceName = document.querySelector("#import-source-name");
+const omissions = document.querySelector("#import-omissions");
+const warning = document.querySelector("#import-warning");
+const warningDetail = document.querySelector("#import-warning-detail");
 
-const countList = new Intl.ListFormat("en-US");
-let pendingAction;
-let prepared = false;
+let phase = "choose";
+let review;
+let needsChromeProfileHelp = false;
 
-function showFeedback(title, detail, isError = false) {
+function showFeedback(title, detail = "", isError = false) {
     feedbackTitle.textContent = title;
     feedbackDetail.textContent = detail;
+    sourceName.textContent = "";
+    omissions.textContent = "";
+    warningDetail.textContent = "";
+    feedback.classList.toggle("hidden", !title);
     feedback.classList.toggle("error", isError);
+    warning.classList.add("hidden");
 }
 
 function updateControls() {
     const available = source.value !== "";
     const safari = source.value === "safari";
-    const needsBookmarksOrHistory = bookmarks.checked || history.checked;
-    const busy = pendingAction !== undefined;
-    const usesChromeSession = tabs.checked && !pasteChromeTabs.checked;
+    const fromExport = bookmarks.checked || history.checked;
+    const busy = phase === "reading" || phase === "importing";
+    const reviewing = phase === "review" || phase === "importing";
+    const showsSafariTabsHelp = safari && tabs.checked;
 
-    options.disabled = !available || busy;
-    options.classList.toggle("hidden", !available);
-    chromeTabOptions.classList.toggle("hidden", safari || !tabs.checked);
-    chromeTabAddresses.classList.toggle("hidden", !pasteChromeTabs.checked);
-    safariTabAddresses.classList.toggle("hidden", !safari || !tabs.checked);
-    chromeSourceNote.classList.toggle("hidden", safari || !(needsBookmarksOrHistory || usesChromeSession));
-    safariSourceNote.classList.toggle("hidden", !safari || !needsBookmarksOrHistory);
+    options.disabled = !available || busy || reviewing;
+    options.classList.toggle("hidden", !available || reviewing);
+    safariTabsNote.classList.toggle("hidden", !showsSafariTabsHelp);
+    if (showsSafariTabsHelp) tabs.setAttribute("aria-describedby", safariTabsNote.id);
+    else tabs.removeAttribute("aria-describedby");
+    safariSourceNote.classList.toggle("hidden", !safari || !fromExport);
+    chromeProfileHelp.classList.toggle("hidden", safari || !needsChromeProfileHelp);
+    if (safari) chromeProfileHelp.open = false;
     backToSetup.disabled = busy;
+    editChoices.classList.toggle("hidden", !reviewing);
+    editChoices.disabled = busy;
     action.classList.toggle("hidden", !available);
-    action.disabled = !available || busy || !(needsBookmarksOrHistory || tabs.checked);
-    if (pendingAction === "prepare") action.textContent = "Checking data…";
-    else if (pendingAction === "commit") action.textContent = "Importing…";
-    else action.textContent = prepared ? "Import data" : "Review import";
+    action.disabled = !available || busy || !(fromExport || tabs.checked);
+
+    if (reviewing) {
+        if (review.tabsUnavailable) action.textContent = "Import without tabs";
+        else if (!fromExport)
+            action.textContent = `Import ${review.tabs.toLocaleString("en-US")} ${review.tabs === 1 ? "tab" : "tabs"}`;
+        else action.textContent = "Import selected data";
+    } else if (!safari) action.textContent = "Choose Chrome profile…";
+    else if (fromExport) action.textContent = "Choose Safari export…";
+    else action.textContent = "Review copied tabs";
 }
 
 function showSources(sources) {
+    status.textContent = "";
+    needsChromeProfileHelp = sources.chromeProfile === true;
     history.disabled = sources.historyDisabled === true;
     history.closest("label").classList.toggle("hidden", history.disabled);
-    if (history.disabled)
-        history.checked = false;
+    if (history.disabled) history.checked = false;
 
-    chromeSourceLabel.textContent = sources.chromeProfile ? "Choose a Chrome profile" : "Google Chrome";
+    const available = [];
     for (const radio of source) {
-        radio.disabled = !sources[radio.value] && !(radio.value === "chrome" && sources.chromeProfile);
-        radio.closest("label").classList.toggle("hidden", radio.disabled);
+        const supported = sources[radio.value] || (radio.value === "chrome" && needsChromeProfileHelp);
+        radio.disabled = !supported;
+        radio.closest("label").classList.toggle("hidden", !supported);
+        if (supported) available.push(radio);
     }
 
-    const firstSource = Array.from(source).find(radio => !radio.disabled);
-    if (firstSource) {
-        firstSource.checked = true;
-        showFeedback("", "");
+    if (available.length > 0) {
+        available[0].checked = true;
+        const singleSource = available.length === 1;
+        document.querySelector("#source-choices").classList.toggle("hidden", singleSource);
+        document.querySelector("#single-source").classList.toggle("hidden", !singleSource);
+        document.querySelector("#source-name").textContent = available[0].value === "safari" ? "Safari" : "Chrome";
     } else if (sources.privateWindow) {
-        showFeedback("Import unavailable in private windows", "Open a regular window to import browser data.");
+        showFeedback("Import unavailable in private windows", "Open a regular Ladybird window to import browser data.");
     } else {
-        showFeedback("No browsers found", "Ladybird did not detect a supported browser on this device.");
+        showFeedback("No supported browsers found", "You can skip import and continue setup.");
     }
     updateControls();
 }
 
-function summarizeCounts(data) {
-    const counts = [
-        [bookmarks, data.bookmarks, "bookmark", "bookmarks"],
-        [bookmarks, data.bookmarkFolders || undefined, "bookmark folder", "bookmark folders"],
-        [history, data.history, "history entry", "history entries"],
-        [tabs, data.tabs, "open tab", "open tabs"],
-    ].filter(([category, count]) => category.checked && count !== undefined);
-    const labels = counts.map(
-        ([, count, singular, plural]) => `${count.toLocaleString("en-US")} ${count === 1 ? singular : plural}`
-    );
-    return {
-        hasData: counts.some(([, count]) => count > 0),
-        detail: labels.length ? `${countList.format(labels)}.` : "",
-    };
-}
+function showReview(data) {
+    const detail = formatBrowserImportCounts(data);
+    const explanation = data.tabsUnavailable ? `${data.tabsUnavailable} Reopen the tabs you want in Ladybird.` : "";
+    if (detail) {
+        review = data;
+        phase = "review";
+        showFeedback("Ready to import", detail);
 
-function handleResult(data) {
-    const wasPreparing = pendingAction === "prepare";
-    pendingAction = undefined;
-    prepared = false;
-
-    if (data.cancelled) {
-        showFeedback("", "Import canceled.");
-    } else if (data.error) {
-        const { detail } = summarizeCounts(data);
-        const title = wasPreparing ? "Could not check browser data" : "Could not import all browser data";
-        showFeedback(title, !wasPreparing && detail ? `${data.error} Imported ${detail}` : data.error, true);
-        if (!wasPreparing && (data.bookmarks > 0 || data.bookmarkFolders > 0)) bookmarks.checked = false;
-    } else {
-        const { hasData, detail } = summarizeCounts(data);
-        if (wasPreparing) {
-            prepared = hasData;
-            if (prepared) showFeedback("Ready to import", detail);
-            else showFeedback("Nothing to import", detail || "No items were found in the selected categories.");
-        } else {
-            showFeedback("Import complete", detail);
+        const skipped = [];
+        if (bookmarks.checked && !data.bookmarks && !data.bookmarkFolders) skipped.push("bookmarks");
+        if (history.checked && !data.history) skipped.push("browsing history");
+        if (skipped.length) omissions.textContent = `Not found: ${skipped.join(" or ")}.`;
+        if (explanation) {
+            warningDetail.textContent = explanation;
+            warning.classList.remove("hidden");
         }
+    } else if (explanation) {
+        showFeedback("Chrome tabs couldn’t be imported", explanation, true);
+    } else {
+        showFeedback("Nothing to import", "No items matched your choices. Try different choices or another source.");
     }
+}
 
+function didPrepare(data) {
+    phase = "choose";
+    status.textContent = "";
+    if (data.cancelled) {
+        status.textContent = source.value === "safari" ? "No Safari export selected." : "No Chrome profile selected.";
+        updateControls();
+        action.focus();
+        return;
+    }
+    if (data.error) showFeedback("Couldn’t prepare your import", data.error, true);
+    else showReview(data);
+    const reviewingCopiedTabs = phase === "review" && source.value === "safari" && !bookmarks.checked && !history.checked;
+    sourceName.textContent = data.sourceName ?? (reviewingCopiedTabs ? "Copied Safari tabs" : "");
     updateControls();
-    if (!wasPreparing && !data.cancelled && !data.error) backToSetup.focus();
-    else action.focus();
+    feedback.focus();
+}
+
+function didImport(data) {
+    if (!data.error) {
+        location.replace("about:welcome");
+        return;
+    }
+    phase = "choose";
+    review = undefined;
+    status.textContent = "";
+    const imported = formatBrowserImportCounts(data);
+    showFeedback(
+        imported ? "Some data wasn’t imported" : "Couldn’t import your data",
+        imported ? `Imported ${imported} ${data.error}` : data.error,
+        true
+    );
+    if (imported) bookmarks.checked = false;
+    updateControls();
+    feedback.focus();
 }
 
 backToSetup.addEventListener("click", () => {
-    location.href = "about:welcome";
+    location.replace("about:welcome");
+});
+
+editChoices.addEventListener("click", () => {
+    phase = "choose";
+    review = undefined;
+    showFeedback("");
+    updateControls();
+    bookmarks.focus();
 });
 
 options.addEventListener("input", () => {
-    prepared = false;
-    showFeedback("", "");
+    status.textContent = bookmarks.checked || history.checked || tabs.checked ? "" : "Choose at least one type of data.";
+    showFeedback("");
     updateControls();
 });
 
@@ -133,44 +181,33 @@ form.addEventListener("submit", event => {
     event.preventDefault();
     if (action.disabled) return;
 
-    if (prepared) {
-        pendingAction = "commit";
-        showFeedback("", "Importing browser data…");
+    if (phase === "review") {
+        phase = "importing";
+        status.textContent = "Importing your choices…";
         updateControls();
         ladybird.sendMessage("commitBrowserImport");
         return;
     }
 
-    let tabsText = "";
-    if (tabs.checked) {
-        const input = source.value === "safari" ? safariTabsText : pasteChromeTabs.checked ? chromeTabsText : null;
-        if (input) {
-            tabsText = input.value.trim();
-            if (!tabsText) {
-                showFeedback("Tab addresses required", "Paste at least one address to review this import.", true);
-                input.focus();
-                return;
-            }
-        }
-    }
-
-    pendingAction = "prepare";
-    showFeedback("", "Checking browser data…");
+    phase = "reading";
+    status.textContent = source.value === "safari" && !bookmarks.checked && !history.checked
+        ? "Checking copied tabs…"
+        : "Preparing your review…";
+    showFeedback("");
     updateControls();
     ladybird.sendMessage("prepareBrowserImport", {
         source: source.value,
         bookmarks: bookmarks.checked,
         history: history.checked,
         tabs: tabs.checked,
-        tabsText,
     });
 });
 
 document.addEventListener("WebUIMessage", event => {
     const { name, data } = event.detail;
     if (name === "browserImportSources") showSources(data);
-    else if (name === "browserImportPrepared" && pendingAction === "prepare") handleResult(data);
-    else if (name === "browserImportResult" && pendingAction === "commit") handleResult(data);
+    else if (name === "browserImportPrepared" && phase === "reading") didPrepare(data);
+    else if (name === "browserImportResult" && phase === "importing") didImport(data);
 });
 
 function loadSources() {

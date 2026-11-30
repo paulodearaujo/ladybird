@@ -158,6 +158,9 @@ public:
     IsPrivate is_private() const { return m_is_private; }
     BrowsingSession& session() const { return *m_session; }
 
+    void set_browser_import_result(JsonObject const& result) { m_browser_import_result = result; }
+    Optional<JsonObject> const& browser_import_result() const { return m_browser_import_result; }
+
     // Asks the user, unless an identical prompt is already up, in which case its answer goes to every request for it.
     void request_permission_prompt(PermissionPromptRequest, PermissionPromptCallback);
     void set_next_permission_prompt_outcome_for_testing(Web::Permissions::PermissionName, Web::Permissions::PromptOutcome, bool held);
@@ -1378,6 +1381,8 @@ protected:
     size_t m_owned_view_count { 0 };
     bool m_counts_as_owned_view { false };
     WeakPtr<CanonicalDocument const> m_owner_document;
+
+    Optional<JsonObject> m_browser_import_result;
 
     HashMap<u64, NavigationListener> m_navigation_listeners;
     u64 m_next_navigation_listener_id { 1 };

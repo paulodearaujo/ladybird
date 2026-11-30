@@ -40,6 +40,7 @@ private:
         Vector<BookmarkItem> bookmarks;
         Vector<BrowserImportVisit> history;
         Vector<URL::URL> tabs;
+        StringView tabs_unavailable {};
         size_t bookmark_count { 0 };
         size_t bookmark_folder_count { 0 };
         size_t history_count { 0 };
@@ -51,9 +52,9 @@ private:
     static PreparedImport prepare_data(BrowserImportData);
     void prepare_import(JsonValue const&);
     void read_source(Source, BrowserImportOptions, Vector<URL::URL> tabs);
-    void did_prepare_import(ErrorOr<PreparedImport>);
+    void did_prepare_import(ErrorOr<PreparedImport>, String source_name = {});
     void commit_import();
-    void send_error(StringView message, bool preparing);
+    void send_error(StringView message, bool preparing, String source_name = {});
 
     WebView::IsPrivate m_is_private;
     bool m_reading { false };

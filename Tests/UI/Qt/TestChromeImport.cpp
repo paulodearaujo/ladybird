@@ -137,6 +137,7 @@ TEST_CASE(chrome_import_replays_selected_tabs_in_visual_order)
     TRY_OR_FAIL(write_fixture(profile.filePath("Sessions/Session_9"), "older"sv.bytes()));
     TRY_OR_FAIL(write_fixture(profile.filePath("Sessions/Session_10"), session.bytes()));
     auto data = TRY_OR_FAIL(read_chrome_import(path_bytes(profile.path()), { .tabs = true }));
+    EXPECT(data.tabs_unavailable.is_empty());
     EXPECT_EQ(data.tabs.size(), 3u);
     if (data.tabs.size() != 3)
         return;
@@ -145,7 +146,7 @@ TEST_CASE(chrome_import_replays_selected_tabs_in_visual_order)
     EXPECT_EQ(data.tabs[2].serialize(), "https://example.test/other-window"sv);
 }
 
-TEST_CASE(chrome_import_distinguishes_absent_sessions_from_errors)
+TEST_CASE(chrome_import_explains_why_tabs_cannot_be_imported)
 {
     QTemporaryDir profile;
     if (!profile.isValid()) {
@@ -153,26 +154,34 @@ TEST_CASE(chrome_import_distinguishes_absent_sessions_from_errors)
         return;
     }
     auto path = path_bytes(profile.path());
-    auto data = TRY_OR_FAIL(read_chrome_import(path, { .tabs = true }));
-    EXPECT(data.tabs.is_empty());
+    EXPECT(read_chrome_import(path, { .tabs = true }).is_error());
+    auto preferences_path = profile.filePath("Preferences");
+    TRY_OR_FAIL(write_fixture(preferences_path, "{}"sv.bytes()));
+    EXPECT(read_chrome_import(path_bytes(preferences_path), { .tabs = true }).is_error());
+
+    auto expect_tabs_unavailable = [&](StringView reason) {
+        auto result = TRY_OR_FAIL(read_chrome_import(path, { .tabs = true }));
+        EXPECT(result.tabs.is_empty());
+        EXPECT_EQ(result.tabs_unavailable, reason);
+    };
+    expect_tabs_unavailable("This Chrome profile has no saved tab session."sv);
 
     if (!QDir(profile.path()).mkdir("Sessions") || !QDir(profile.path()).mkdir("Sessions_Encrypted")) {
         FAIL("Could not create Chrome session fixture directories");
         return;
     }
     SessionFixture cleartext;
+    cleartext.command(9, { 1, 0 });
+    cleartext.tab(1, 10, 0, 0);
+    cleartext.navigation(10, 0, "chrome://settings/"sv);
     cleartext.command(255, {});
     TRY_OR_FAIL(write_fixture(profile.filePath("Sessions/Session_10"), cleartext.bytes()));
-    data = TRY_OR_FAIL(read_chrome_import(path, { .tabs = true }));
-    EXPECT(data.tabs.is_empty());
+    expect_tabs_unavailable("The saved Chrome session has no importable tabs from regular Chrome windows."sv);
 
     SessionFixture encrypted(5);
     auto encrypted_path = profile.filePath("Sessions_Encrypted/Session_11");
     TRY_OR_FAIL(write_fixture(encrypted_path, encrypted.bytes()));
-    auto unavailable = read_chrome_import(path, { .tabs = true });
-    EXPECT(unavailable.is_error());
-    if (unavailable.is_error())
-        EXPECT(unavailable.error().string_literal().contains("encrypted"sv));
+    expect_tabs_unavailable("Chrome encrypted the saved session."sv);
 
     if (!QFile::remove(encrypted_path)) {
         FAIL("Could not remove encrypted session fixture");
@@ -180,15 +189,18 @@ TEST_CASE(chrome_import_distinguishes_absent_sessions_from_errors)
     }
     SessionFixture unsupported(1);
     TRY_OR_FAIL(write_fixture(profile.filePath("Sessions/Session_11"), unsupported.bytes()));
-    unavailable = read_chrome_import(path, { .tabs = true });
-    EXPECT(unavailable.is_error());
-    if (unavailable.is_error())
-        EXPECT(unavailable.error().string_literal().contains("Unsupported"sv));
+    expect_tabs_unavailable("Ladybird does not support this Chrome tab session format."sv);
 
     cleartext.command(7, { 10, 0 });
     auto truncated = cleartext.bytes().slice(0, cleartext.bytes().size() - 1);
     TRY_OR_FAIL(write_fixture(profile.filePath("Sessions/Session_12"), truncated));
-    EXPECT(read_chrome_import(path, { .tabs = true }).is_error());
+    expect_tabs_unavailable("The saved Chrome tab session is malformed."sv);
+
+    if (!QDir(profile.path()).mkdir("Sessions/Session_13")) {
+        FAIL("Could not create unreadable Chrome session fixture");
+        return;
+    }
+    expect_tabs_unavailable("Cannot read the Chrome tab session."sv);
 }
 
 TEST_CASE(chrome_import_preserves_bookmark_roots_and_nested_children)
@@ -214,7 +226,13 @@ TEST_CASE(chrome_import_preserves_bookmark_roots_and_nested_children)
         }
     })JSON"sv;
     TRY_OR_FAIL(write_fixture(profile.filePath("Bookmarks"), bookmarks.bytes()));
-    auto data = TRY_OR_FAIL(read_chrome_import(path_bytes(profile.path()), { .bookmarks = true }));
+    VERIFY(QDir(profile.path()).mkdir("Sessions_Encrypted"));
+    SessionFixture encrypted(5);
+    TRY_OR_FAIL(write_fixture(profile.filePath("Sessions_Encrypted/Session_11"), encrypted.bytes()));
+
+    auto data = TRY_OR_FAIL(read_chrome_import(path_bytes(profile.path()), { .bookmarks = true, .tabs = true }));
+    EXPECT(data.tabs.is_empty());
+    EXPECT_EQ(data.tabs_unavailable, "Chrome encrypted the saved session."sv);
     auto items = BookmarkStore::parse_items(data.bookmarks);
     VERIFY(items.size() == 2);
     auto const& bar = items[0].folder();
@@ -273,7 +291,9 @@ TEST_CASE(chrome_import_aggregates_history_at_microsecond_precision)
             return;
         }
     }
-    auto data = TRY_OR_FAIL(read_chrome_import(path_bytes(profile.path()), { .history = true }));
+    auto data = TRY_OR_FAIL(read_chrome_import(path_bytes(profile.path()), { .history = true, .tabs = true }));
+    EXPECT(data.tabs.is_empty());
+    EXPECT_EQ(data.tabs_unavailable, "This Chrome profile has no saved tab session."sv);
     EXPECT_EQ(data.history.size(), 2u);
     for (auto const& visit : data.history) {
         if (visit.url() == "https://example.test/visited"sv) {
@@ -308,6 +328,7 @@ TEST_CASE(chrome_import_aggregates_history_at_microsecond_precision)
         VERIFY(QFile::setPermissions(profile.path(), QFile::ReadOwner | QFile::ExeOwner));
         ScopeGuard restore_permissions = [&] { VERIFY(QFile::setPermissions(profile.path(), permissions)); };
         auto wal_data = TRY_OR_FAIL(read_chrome_import(path_bytes(profile.path()), { .history = true }));
+        EXPECT(wal_data.tabs_unavailable.is_empty());
         EXPECT_EQ(wal_data.history.size(), 2u);
         EXPECT(!QFile::exists(profile.filePath("History-wal")));
         EXPECT(!QFile::exists(profile.filePath("History-shm")));
@@ -320,5 +341,5 @@ TEST_CASE(chrome_import_aggregates_history_at_microsecond_precision)
         VERIFY(status == SQLITE_OK);
         VERIFY(sqlite3_exec(database, "DROP TABLE visits", nullptr, nullptr, nullptr) == SQLITE_OK);
     }
-    EXPECT(read_chrome_import(path_bytes(profile.path()), { .history = true }).is_error());
+    EXPECT(read_chrome_import(path_bytes(profile.path()), { .history = true, .tabs = true }).is_error());
 }

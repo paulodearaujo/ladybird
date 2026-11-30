@@ -34,12 +34,28 @@ SPDX-License-Identifier: BSD-2-Clause
                 <p class="muted">You can change your browser settings later.</p>
             </header>
             <fieldset id="setup-options" disabled>
-                <section id="browser-import" class="import-entry switch-card hidden" aria-labelledby="import-title">
+                <section
+                    id="browser-import"
+                    class="import-entry switch-card hidden"
+                    aria-labelledby="import-title"
+                    aria-describedby="import-description"
+                    tabindex="-1"
+                >
+                    <svg id="import-success-icon" class="hidden" aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.5" />
+                        <path
+                            d="m8 12 2.5 2.5L16 9"
+                            stroke="currentColor"
+                            stroke-width="1.5"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
+                    </svg>
                     <div>
                         <h2 id="import-title">Bring your browsing data</h2>
-                        <p class="muted small description">Copy bookmarks, history, and open tabs.</p>
+                        <p id="import-description" class="muted description">Choose what to copy from another browser.</p>
                     </div>
-                    <a class="secondary-button" href="about:browser-import">Import browser data…</a>
+                    <a class="secondary-button" href="about:browser-import">Import browser data</a>
                 </section>
                 <section aria-labelledby="search-engine-title">
                     <div class="section-heading">

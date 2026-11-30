@@ -122,6 +122,16 @@ WebUI::WebUI(WebContentClient& client, Web::PageId page_id, NonnullOwnPtr<IPC::T
 
 WebUI::~WebUI() = default;
 
+ViewImplementation* WebUI::view_if_exists() const
+{
+    if (!has_client())
+        return nullptr;
+    auto* page = client().page(page_id());
+    if (!page || page->web_ui() != this)
+        return nullptr;
+    return page->view_if_exists();
+}
+
 void WebUI::die()
 {
     if (auto client = m_client.strong_ref())
