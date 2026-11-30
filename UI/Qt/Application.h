@@ -176,6 +176,7 @@ public:
     void set_active_window(BrowserWindow& window) { m_active_window = &window; }
     BrowserWindow* active_window_if_any() const { return m_active_window; }
     BrowserWindow* non_private_window_if_any() const;
+    static BrowserWindow* window_for_view(RemoteView const&);
 
 #if defined(LADYBIRD_HAS_SPARKLE)
     SoftwareUpdater* software_updater() { return m_software_updater.ptr(); }

@@ -1,0 +1,96 @@
+<!doctype html>
+<!--
+Copyright (c) 2026-present, the Ladybird developers.
+SPDX-License-Identifier: BSD-2-Clause
+-->
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Import browser data</title>
+        <link rel="icon" type="image/png" href="resource://icons/48x48/app-browser.png" />
+        <link rel="stylesheet" href="resource://ladybird/ladybird.css" />
+        <link rel="stylesheet" href="resource://ladybird/about-pages/webui.css" />
+        <link rel="stylesheet" href="resource://ladybird/about-pages/welcome.css" />
+        <script type="module" src="resource://ladybird/about-pages/browser-import.js"></script>
+    </head>
+    <body>
+        <main>
+            <form id="browser-import-form" class="browser-import" autocomplete="off">
+                <header class="import-header">
+                    <button id="back-to-setup" class="back-link" type="button">Back to setup</button>
+                    <h1>Import browser data</h1>
+                    <p class="muted">Ladybird copies your data. Your other browser stays unchanged.</p>
+                </header>
+                <fieldset id="import-options" class="import-options hidden" disabled>
+                    <p id="single-source" class="import-note hidden"></p>
+                    <fieldset id="source-choices">
+                        <legend>Import from</legend>
+                        <div class="import-sources">
+                            <label class="choice-card hidden">
+                                <input type="radio" name="source" value="chrome" />
+                                Chrome
+                            </label>
+                            <label class="choice-card hidden">
+                                <input type="radio" name="source" value="safari" />
+                                Safari
+                            </label>
+                        </div>
+                    </fieldset>
+                    <fieldset>
+                        <legend>What to import</legend>
+                        <div class="switch-list">
+                            <label class="switch-row control-row">
+                                <input type="checkbox" name="bookmarks" checked /> Bookmarks
+                            </label>
+                            <label class="switch-row control-row">
+                                <input type="checkbox" name="history" checked /> Browsing history
+                            </label>
+                            <label class="switch-row control-row">
+                                <input type="checkbox" name="tabs" /> Open tabs
+                            </label>
+                        </div>
+                        <p id="safari-tabs-note" class="import-note hidden">
+                            The Safari export doesn’t include tabs. In a regular Safari window, Control-click the tab
+                            list or a Tab Group in the sidebar and choose <strong>Copy Links</strong>. Ladybird reads
+                            those links when you continue.
+                        </p>
+                    </fieldset>
+                    <p id="safari-source-note" class="import-note hidden">
+                        In Safari, choose <strong>File &gt; Export Browsing Data to File</strong>. Export your selected
+                        data, then choose the ZIP file here.
+                    </p>
+                    <details id="chrome-profile-help" class="import-note hidden">
+                        <summary>Find your Chrome profile folder</summary>
+                        <p>
+                            In Chrome, open <strong>chrome://version</strong>. Select the folder shown under
+                            <strong>Profile Path</strong>.
+                        </p>
+                    </details>
+                </fieldset>
+                <div
+                    class="import-feedback switch-card hidden"
+                    id="import-feedback"
+                    role="region"
+                    tabindex="-1"
+                    aria-labelledby="import-feedback-title"
+                    aria-describedby="import-source-name import-feedback-detail import-omissions import-warning-detail"
+                >
+                    <h2 id="import-feedback-title"></h2>
+                    <p id="import-source-name" class="muted"></p>
+                    <p id="import-feedback-detail"></p>
+                    <p id="import-omissions"></p>
+                </div>
+                <div id="import-warning" class="import-feedback switch-card hidden">
+                    <h2 id="import-warning-title">Chrome tabs couldn’t be imported</h2>
+                    <p id="import-warning-detail"></p>
+                </div>
+                <p id="import-status" role="status" class="import-note">Finding browsers…</p>
+                <footer>
+                    <button id="edit-import" class="secondary-button hidden" type="button">Change choices</button>
+                    <button id="import-action" class="primary-button hidden" type="submit" disabled></button>
+                </footer>
+            </form>
+        </main>
+    </body>
+</html>

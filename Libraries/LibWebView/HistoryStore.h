@@ -10,6 +10,7 @@
 #include <AK/HashMap.h>
 #include <AK/NonnullOwnPtr.h>
 #include <AK/Optional.h>
+#include <AK/Span.h>
 #include <AK/String.h>
 #include <AK/Time.h>
 #include <AK/Vector.h>
@@ -36,6 +37,29 @@ struct WEBVIEW_API HistoryEntry {
     UnixDateTime score_updated_at;
 };
 
+class WEBVIEW_API ImportedHistoryVisit {
+public:
+    static Optional<ImportedHistoryVisit> create(URL::URL const&, Optional<String> title, UnixDateTime time, i64 count);
+
+    String const& url() const { return m_url; }
+    i64 count() const { return m_count; }
+
+    Optional<String> title;
+    UnixDateTime time;
+
+private:
+    ImportedHistoryVisit(String url, Optional<String> title, UnixDateTime time, i64 count)
+        : title(move(title))
+        , time(time)
+        , m_url(move(url))
+        , m_count(count)
+    {
+    }
+
+    String m_url;
+    i64 m_count;
+};
+
 enum class RemoveHistoryEntryEngagements {
     No,
     Yes,
@@ -57,6 +81,12 @@ public:
     ~HistoryStore();
 
     void record_visit(URL::URL const&, Optional<String> title = {}, UnixDateTime visited_at = UnixDateTime::now(), HistoryVisitTransition = HistoryVisitTransition::Link);
+
+    // Imported aggregates do not provide navigation transitions and do not update ranking signals.
+    // The store may take ownership of titles from the input.
+    ErrorOr<void> record_imported_visits(Span<ImportedHistoryVisit>);
+    bool is_persistent() const { return m_storage->is_persistent(); }
+
     void update_title(URL::URL const&, String const& title);
     void update_favicon(URL::URL const&, String const& favicon_hash);
 
@@ -75,6 +105,7 @@ public:
 private:
     struct Statements {
         Database::StatementID upsert_entry { 0 };
+        Database::StatementID upsert_imported_visit { 0 };
         Database::StatementID update_title { 0 };
         Database::StatementID update_favicon { 0 };
         Database::StatementID get_entry { 0 };
@@ -97,8 +128,10 @@ private:
         virtual ~StorageImpl() = default;
 
         virtual StringView name() = 0;
+        virtual bool is_persistent() const { return false; }
 
         virtual void record_visit(String const& url, Optional<String> const& title, UnixDateTime visited_at, HistoryVisitTransition) = 0;
+        virtual ErrorOr<void> record_imported_visits(Span<ImportedHistoryVisit>) = 0;
         virtual void update_title(String const& url, String const& title) = 0;
         virtual void update_favicon(String const& url, String const& favicon_hash) = 0;
 
@@ -127,6 +160,7 @@ private:
         virtual StringView name() override { return "transient"sv; }
 
         virtual void record_visit(String const& url, Optional<String> const& title, UnixDateTime visited_at, HistoryVisitTransition) override;
+        virtual ErrorOr<void> record_imported_visits(Span<ImportedHistoryVisit>) override;
         virtual void update_title(String const& url, String const& title) override;
 
         virtual void update_favicon(String const& url, String const& favicon_hash) override;
@@ -155,8 +189,10 @@ private:
         virtual ~PersistedStorage() override;
 
         virtual StringView name() override { return "SQL"sv; }
+        virtual bool is_persistent() const override;
 
         virtual void record_visit(String const& url, Optional<String> const& title, UnixDateTime visited_at, HistoryVisitTransition) override;
+        virtual ErrorOr<void> record_imported_visits(Span<ImportedHistoryVisit>) override;
         virtual void update_title(String const& url, String const& title) override;
         virtual void update_favicon(String const& url, String const& favicon_hash) override;
 

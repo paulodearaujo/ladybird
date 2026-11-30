@@ -17,14 +17,14 @@ void WebUIPage::send_message(String name, JsonValue data) const
         hub->async_send_web_ui_message(m_web_ui_id, move(name), move(data));
 }
 
-bool WebUIPage::consume_user_activation() const
+Optional<u64> WebUIPage::consume_user_activation() const
 {
 #ifdef LADYBIRD_HUB_IN_OWN_PROCESS
     auto* hub = HubConnection::the_if_connected();
-    return hub && hub->web_ui_consume_user_activation(m_web_ui_id);
+    return hub ? hub->web_ui_consume_user_activation(m_web_ui_id) : Optional<u64> {};
 #else
     auto* web_ui = WebView::ApplicationWebUI::find(m_web_ui_id);
-    return web_ui && web_ui->consume_user_activation();
+    return web_ui ? web_ui->consume_user_activation() : Optional<u64> {};
 #endif
 }
 

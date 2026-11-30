@@ -91,6 +91,15 @@ endif()
 target_link_libraries(ladybird_impl PUBLIC Qt::Core Qt::Gui Qt::Widgets)
 target_link_libraries(ladybird_impl PRIVATE LibDatabase LibFileSystem LibUnicode)
 
+if (APPLE OR (LINUX AND NOT ANDROID))
+    target_sources(ladybird_impl PRIVATE BrowserImportPage.cpp ChromeImport.cpp)
+    if (TARGET SQLite3::SQLite3)
+        target_link_libraries(ladybird_impl PRIVATE LibThreading SQLite3::SQLite3)
+    else()
+        target_link_libraries(ladybird_impl PRIVATE LibThreading SQLite::SQLite3)
+    endif()
+endif()
+
 if (TARGET Qt6::Positioning)
     target_sources(ladybird_impl PRIVATE GeolocationProviderQt.cpp GeolocationProviderQt.h)
     target_link_libraries(ladybird_impl PUBLIC Qt::Positioning)
@@ -99,7 +108,7 @@ endif()
 
 if (LINUX AND NOT ANDROID)
     target_sources(ladybird_impl PRIVATE DefaultBrowserLinux.cpp ExternalURLActivationToken.cpp ExternalURLHandler.cpp X11Window.cpp X11Window.h)
-    target_link_libraries(ladybird_impl PRIVATE LibThreading PkgConfig::GIO PkgConfig::XCB_ICCCM)
+    target_link_libraries(ladybird_impl PRIVATE PkgConfig::GIO PkgConfig::XCB_ICCCM)
     if (WAYLAND_CLIENT_FOUND)
         target_sources(ladybird_impl PRIVATE WaylandWindow.cpp WaylandWindow.h)
         target_link_libraries(ladybird_impl PRIVATE PkgConfig::WAYLAND_CLIENT)
@@ -156,8 +165,21 @@ if (LINUX AND NOT ANDROID)
 endif()
 
 if (APPLE)
+    find_package(LibArchive REQUIRED)
+    set(ladybird_sdk "${CMAKE_OSX_SYSROOT}")
+    if (NOT ladybird_sdk)
+        set(ladybird_sdk macosx)
+    endif()
+    if (IS_ABSOLUTE "${ladybird_sdk}")
+        set(ladybird_sdk_path "${ladybird_sdk}")
+    else()
+        execute_process(COMMAND xcrun --sdk "${ladybird_sdk}" --show-sdk-path
+            OUTPUT_VARIABLE ladybird_sdk_path OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    endif()
+
     target_sources(ladybird_impl PRIVATE
         ApplicationIcon.mm
+        BrowserHistoryImportMac.mm
         Conversions.mm
         DefaultBrowserMacOS.mm
         DictionaryLookup.mm
@@ -170,6 +192,7 @@ if (APPLE)
         NativeTextEditingBindings.mm
         Menu.mm
         PlatformColorsMac.mm
+        SafariImportMac.mm
         ScrollbarPreferencesMac.mm
         SpellCheckerMac.mm
         SystemAppearanceMac.mm
@@ -178,11 +201,16 @@ if (APPLE)
         WebContentViewMac.mm
     )
     target_link_libraries(ladybird_impl PRIVATE Qt::GuiPrivate "-framework ApplicationServices" "-framework AVFoundation" "-framework Carbon" "-framework Cocoa" "-framework CoreServices" "-framework IOSurface" "-framework QuartzCore")
+    target_link_libraries(ladybird_impl PRIVATE LibArchive::LibArchive "${ladybird_sdk_path}/usr/lib/libxml2.tbd")
+    set_property(SOURCE SafariImportMac.mm APPEND PROPERTY INCLUDE_DIRECTORIES "${ladybird_sdk_path}/usr/include/libxml2")
+    set_source_files_properties(BrowserImportPage.cpp PROPERTIES COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
     set_source_files_properties(
+        BrowserHistoryImportMac.mm
         DefaultBrowserMacOS.mm
         LadybirdAccessibilityElement.mm
         MicrophoneAuthorizerMacOS.mm
         PlatformColorsMac.mm
+        SafariImportMac.mm
         SoftwareUpdaterMac.mm
         SpellCheckerMac.mm
         TranslateIconMac.mm
@@ -190,6 +218,16 @@ if (APPLE)
         WebContentViewAccessibility.mm
         PROPERTIES COMPILE_FLAGS "-fobjc-arc"
     )
+
+    if (BUILD_TESTING AND NOT BUILD_BROWSER_TESTS_ONLY)
+        add_executable(TestBrowserHistoryImportMac
+            BrowserHistoryImportMac.mm
+            "${LADYBIRD_SOURCE_DIR}/Tests/LibWebView/BrowserHistoryImportMacTest.mm"
+        )
+        target_compile_options(TestBrowserHistoryImportMac PRIVATE -fobjc-arc)
+        target_link_libraries(TestBrowserHistoryImportMac PRIVATE "-framework Foundation")
+        add_test(NAME TestBrowserHistoryImportMac COMMAND TestBrowserHistoryImportMac)
+    endif()
 
     if (LADYBIRD_ENABLE_SPARKLE)
         find_package(unofficial-sparkle CONFIG REQUIRED)
@@ -204,10 +242,6 @@ if (APPLE)
     include(CheckLanguage)
     check_language(Swift)
     list(LENGTH CMAKE_OSX_ARCHITECTURES ladybird_architecture_count)
-    set(ladybird_sdk "${CMAKE_OSX_SYSROOT}")
-    if (NOT ladybird_sdk)
-        set(ladybird_sdk macosx)
-    endif()
     execute_process(COMMAND xcrun --sdk "${ladybird_sdk}" --show-sdk-version OUTPUT_VARIABLE ladybird_sdk_version OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
     if (CMAKE_Swift_COMPILER AND ladybird_architecture_count LESS_EQUAL 1 AND ladybird_sdk_version VERSION_GREATER_EQUAL 26.4)
         set(ladybird_swift_architecture "${CMAKE_SYSTEM_PROCESSOR}")

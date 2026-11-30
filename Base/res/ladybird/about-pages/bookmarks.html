@@ -87,6 +87,7 @@
             }
 
             header {
+                flex-wrap: wrap;
                 gap: 10px;
                 margin-bottom: 14px;
             }
@@ -96,10 +97,6 @@
                 margin: 0;
                 font-size: 15px;
                 font-weight: 600;
-            }
-
-            .header-menu {
-                position: relative;
             }
 
             .rows {
@@ -300,21 +297,11 @@
                     />
                 </label>
                 <button class="secondary-button" id="new-folder-button">New folder</button>
-                <div class="header-menu">
-                    <button class="menu-toggle" id="menu-toggle" aria-label="Bookmark options">
-                        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                            <circle cx="12" cy="5" r="2" />
-                            <circle cx="12" cy="12" r="2" />
-                            <circle cx="12" cy="19" r="2" />
-                        </svg>
-                    </button>
-                    <div class="menu-dropdown hidden" id="menu-dropdown">
-                        <button class="menu-item" id="import-button">Import from HTML…</button>
-                        <button class="menu-item" id="export-button">Export to HTML…</button>
-                    </div>
-                </div>
+                <button class="secondary-button" id="export-button">Export to HTML…</button>
+                <button class="primary-button" id="import-button">Import from HTML…</button>
                 <input type="file" id="import-file" accept=".html,text/html" hidden />
             </header>
+            <p id="import-status" class="description" role="status"></p>
 
             <div class="rows" id="rows" role="list"></div>
         </main>
@@ -333,6 +320,9 @@
             const foldersNav = document.getElementById("folders");
             const rowsContainer = document.getElementById("rows");
             const folderTitle = document.getElementById("folder-title");
+            const searchInput = document.getElementById("search-input");
+            const importStatus = document.getElementById("import-status");
+            let pendingImportIds = null;
 
             function createElement(tagName, properties = {}, children = []) {
                 const element = document.createElement(tagName);
@@ -624,38 +614,36 @@
             document.addEventListener("WebUIMessage", event => {
                 if (event.detail.name === "loadBookmarks") {
                     BOOKMARKS = event.detail.data;
+                    if (pendingImportIds) {
+                        const folder = BOOKMARKS.find(
+                            item =>
+                                item.type === "folder" && item.children.some(child => pendingImportIds.has(child.id))
+                        );
+                        if (folder) {
+                            pendingImportIds = null;
+                            CURRENT_FOLDER_ID = folder.id;
+                            SEARCH_QUERY = "";
+                            searchInput.value = "";
+                            importStatus.textContent = "Import complete.";
+                        }
+                    }
                     render();
+                } else if (event.detail.name === "bookmarkImportError") {
+                    pendingImportIds = null;
+                    importStatus.textContent = event.detail.data;
                 }
             });
 
-            const menuToggle = document.getElementById("menu-toggle");
-            const menuDropdown = document.getElementById("menu-dropdown");
             const importButton = document.getElementById("import-button");
             const exportButton = document.getElementById("export-button");
             const importFileInput = document.getElementById("import-file");
-
-            function closeMenu() {
-                menuDropdown.classList.add("hidden");
-            }
-
-            menuToggle.addEventListener("click", event => {
-                event.stopPropagation();
-                menuDropdown.classList.toggle("hidden");
-            });
-
-            document.addEventListener("click", event => {
-                if (!menuDropdown.contains(event.target) && event.target !== menuToggle) {
-                    closeMenu();
-                }
-            });
 
             // Import: parse Netscape Bookmark HTML format using DOMParser
             function parseNetscapeBookmarks(html) {
                 const parser = new DOMParser();
                 const doc = parser.parseFromString(html, "text/html");
 
-                function parseItems(dl) {
-                    const items = [];
+                function parseItems(dl, items = []) {
                     if (!dl) {
                         return items;
                     }
@@ -692,7 +680,7 @@
                                 item.lastModified = Number(lastModified) * 1000;
                             }
 
-                            if (item.url) {
+                            if (URL.canParse(item.url)) {
                                 items.push(item);
                             }
                             continue;
@@ -726,13 +714,12 @@
                     return items;
                 }
 
-                // The top-level <DL> is the root bookmark list
-                const topDl = doc.querySelector("DL");
-                return parseItems(topDl);
+                const items = [];
+                for (const rootList of doc.querySelectorAll("DL:not(DL DL)")) parseItems(rootList, items);
+                return items;
             }
 
             importButton.addEventListener("click", () => {
-                closeMenu();
                 importFileInput.value = "";
                 importFileInput.click();
             });
@@ -743,12 +730,20 @@
                     return;
                 }
 
+                importStatus.textContent = "Reading bookmarks…";
                 const reader = new FileReader();
+                reader.onerror = () => {
+                    importStatus.textContent = "Could not read this file. Choose another HTML file.";
+                };
                 reader.onload = () => {
                     const items = parseNetscapeBookmarks(reader.result);
-                    if (items.length > 0) {
-                        ladybird.sendMessage("importBookmarks", items);
+                    if (items.length === 0) {
+                        importStatus.textContent = "No bookmarks found in this file.";
+                        return;
                     }
+                    pendingImportIds = new Set(items.map(item => item.id));
+                    importStatus.textContent = "Importing bookmarks…";
+                    ladybird.sendMessage("importBookmarks", items);
                 };
                 reader.readAsText(file);
             });
@@ -787,16 +782,12 @@
                 return html;
             }
 
-            const searchInput = document.getElementById("search-input");
-
             searchInput.addEventListener("input", () => {
                 SEARCH_QUERY = searchInput.value.trim();
                 renderTree();
             });
 
             exportButton.addEventListener("click", () => {
-                closeMenu();
-
                 let html = "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n";
                 html += '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n';
                 html += "<TITLE>Bookmarks</TITLE>\n";

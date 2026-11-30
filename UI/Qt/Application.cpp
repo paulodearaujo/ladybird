@@ -79,6 +79,10 @@
 #include <UI/Qt/WebContentView.h>
 #include <UI/Qt/WebUIPage.h>
 
+#if defined(AK_OS_MACOS) || (defined(AK_OS_LINUX) && !defined(AK_OS_ANDROID))
+#    include <UI/Qt/BrowserImportPage.h>
+#endif
+
 #if defined(AK_OS_MACOS)
 #    include <UI/Qt/ApplicationIcon.h>
 #    include <UI/Qt/DefaultBrowserMacOS.h>
@@ -1006,6 +1010,7 @@ ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
     create_history_store(state.data_directory, state.uses_sql_database);
     m_bookmark_store = make<BookmarkStore>(BookmarkStore::create(LexicalPath::join(state.config_directory, "Bookmarks.json"sv).string(), *m_favicon_store));
 
+    m_browser_options.disable_sql_database = state.uses_sql_database ? WebView::DisableSQLDatabase::No : WebView::DisableSQLDatabase::Yes;
     m_browser_options.disable_sandbox = state.sandbox_is_disabled ? WebView::DisableSandbox::Yes : WebView::DisableSandbox::No;
     WebView::CrashReport::set_sandbox_is_disabled(m_browser_options.disable_sandbox);
 
@@ -1373,6 +1378,13 @@ void Application::create_platform_actions()
     m_web_ui_pages->register_page("version"_string, "Version"_string, [](u64 web_ui_id, WebView::IsPrivate) -> NonnullOwnPtr<WebUIPage> {
         return make<VersionPage>(web_ui_id);
     });
+#if defined(AK_OS_MACOS) || (defined(AK_OS_LINUX) && !defined(AK_OS_ANDROID))
+    if (BrowserImportPage::has_sources()) {
+        m_web_ui_pages->register_page("browser-import"_string, "Import browser data"_string, [](u64 web_ui_id, WebView::IsPrivate is_private) -> NonnullOwnPtr<WebUIPage> {
+            return make<BrowserImportPage>(web_ui_id, is_private);
+        });
+    }
+#endif
 
     m_open_task_manager_action = Action::create("Open Task Manager"sv, ActionID::OpenTaskManager, [this]() {
         show_process_manager();
@@ -2298,7 +2310,7 @@ void Application::close_picture_in_picture_window(u64 view_id)
 }
 
 // The window that shows this view in one of its tabs, if any.
-static BrowserWindow* window_for_view(RemoteView const& view)
+BrowserWindow* Application::window_for_view(RemoteView const& view)
 {
     for (auto* widget : QApplication::topLevelWidgets()) {
         if (auto* window = as_if<BrowserWindow>(widget); window && window->tab_for_view(view))

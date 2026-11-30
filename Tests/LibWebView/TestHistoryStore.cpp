@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/NumericLimits.h>
 #include <AK/Random.h>
 #include <AK/ScopeGuard.h>
 #include <LibCore/Directory.h>
@@ -128,6 +129,84 @@ static void expect_history_ranking_signals_track_visit_intent(WebView::HistorySt
     EXPECT_EQ(entry->score_updated_at, direct_visit);
     EXPECT_APPROXIMATE(entry->decayed_visit_score, 1.5);
     EXPECT_APPROXIMATE(entry->decayed_direct_score, 1.0);
+}
+
+static void expect_imported_history_merges_visit_aggregates(WebView::HistoryStore& store)
+{
+    auto url = parse_url("https://example.com/"sv);
+    auto older_visit = UnixDateTime::from_seconds_since_epoch(50);
+    auto local_visit = UnixDateTime::from_seconds_since_epoch(100);
+    auto newer_visit = UnixDateTime::from_seconds_since_epoch(150);
+
+    WebView::ImportedHistoryVisit initial_visits[] {
+        WebView::ImportedHistoryVisit::create(parse_url("https://example.com/#first"sv), {}, local_visit, 4).release_value(),
+        WebView::ImportedHistoryVisit::create(parse_url("https://example.com/#second"sv), "First title"_string, older_visit, 3).release_value(),
+    };
+    EXPECT_EQ(initial_visits[0].url(), "https://example.com/"sv);
+    EXPECT_EQ(initial_visits[1].url(), initial_visits[0].url());
+    TRY_OR_FAIL(store.record_imported_visits(initial_visits));
+
+    auto entry = store.entry_for_url(url);
+    VERIFY(entry.has_value());
+    EXPECT_EQ(entry->visit_count, 7u);
+    EXPECT_EQ(entry->last_visited_time, local_visit);
+    EXPECT_EQ(entry->title, Optional<String> { "First title"_string });
+    EXPECT_EQ(entry->direct_visit_count, 0u);
+    EXPECT_APPROXIMATE(entry->decayed_direct_score, 0.0);
+
+    store.record_visit(url, "Local title"_string, local_visit, WebView::HistoryVisitTransition::Omnibox);
+    WebView::ImportedHistoryVisit older_and_untitled_visits[] {
+        WebView::ImportedHistoryVisit::create(url, "Older title"_string, older_visit, 6).release_value(),
+        WebView::ImportedHistoryVisit::create(url, String {}, newer_visit, 8).release_value(),
+    };
+    TRY_OR_FAIL(store.record_imported_visits(older_and_untitled_visits));
+
+    entry = store.entry_for_url(url);
+    VERIFY(entry.has_value());
+    EXPECT_EQ(entry->visit_count, 22u);
+    EXPECT_EQ(entry->last_visited_time, newer_visit);
+    EXPECT_EQ(entry->title, Optional<String> { "Local title"_string });
+    EXPECT_EQ(entry->direct_visit_count, 1u);
+    EXPECT_EQ(entry->last_direct_visit_time, local_visit);
+
+    auto latest_visit = UnixDateTime::from_seconds_since_epoch(200);
+    WebView::ImportedHistoryVisit latest_visits[] {
+        WebView::ImportedHistoryVisit::create(url, "Newer title"_string, latest_visit, 9).release_value(),
+    };
+    TRY_OR_FAIL(store.record_imported_visits(latest_visits));
+
+    entry = store.entry_for_url(url);
+    VERIFY(entry.has_value());
+    EXPECT_EQ(entry->visit_count, 31u);
+    EXPECT_EQ(entry->last_visited_time, latest_visit);
+    EXPECT_EQ(entry->title, Optional<String> { "Newer title"_string });
+    EXPECT_EQ(entry->direct_visit_count, 1u);
+    EXPECT_EQ(entry->last_direct_visit_time, local_visit);
+    EXPECT_APPROXIMATE(entry->decayed_direct_score, 1.0);
+}
+
+static void expect_imported_history_handles_invalid_and_overflowing_counts(WebView::HistoryStore& store)
+{
+    auto url = parse_url("https://overflow.example/"sv);
+    auto visited_at = UnixDateTime::from_seconds_since_epoch(100);
+    EXPECT(!WebView::ImportedHistoryVisit::create(url, {}, visited_at, -1).has_value());
+    EXPECT(!WebView::ImportedHistoryVisit::create(url, {}, visited_at, 0).has_value());
+
+    WebView::ImportedHistoryVisit overflowing_visits[] {
+        WebView::ImportedHistoryVisit::create(url, {}, visited_at, NumericLimits<i64>::max() - 1).release_value(),
+        WebView::ImportedHistoryVisit::create(url, {}, visited_at, 4).release_value(),
+    };
+    TRY_OR_FAIL(store.record_imported_visits(overflowing_visits));
+
+    auto entry = store.entry_for_url(url);
+    VERIFY(entry.has_value());
+    EXPECT_EQ(entry->visit_count, NumericLimits<i64>::max());
+
+    store.record_visit(url, "Local title"_string, visited_at);
+    entry = store.entry_for_url(url);
+    VERIFY(entry.has_value());
+    EXPECT_EQ(entry->visit_count, NumericLimits<i64>::max());
+    EXPECT_EQ(entry->title, Optional<String> { "Local title"_string });
 }
 
 static void expect_omnibox_engagements_are_normalized_and_accumulated(WebView::HistoryStore& store)
@@ -399,6 +478,13 @@ TEST_CASE(history_ranking_signals_track_visit_intent)
     expect_history_ranking_signals_track_visit_intent(*store);
 }
 
+TEST_CASE(imported_history_merges_visit_aggregates)
+{
+    auto store = WebView::HistoryStore::create();
+    expect_imported_history_merges_visit_aggregates(*store);
+    expect_imported_history_handles_invalid_and_overflowing_counts(*store);
+}
+
 TEST_CASE(omnibox_engagements_are_normalized_and_accumulated)
 {
     auto store = WebView::HistoryStore::create();
@@ -417,9 +503,11 @@ TEST_CASE(non_browsable_urls_are_not_recorded)
 
     store->record_visit(parse_url("about:blank"sv));
     store->record_visit(parse_url("data:text/plain,hello"sv));
+    EXPECT(!WebView::ImportedHistoryVisit::create(parse_url("about:blank"sv), {}, UnixDateTime::from_seconds_since_epoch(10), 2).has_value());
 
     EXPECT(!store->entry_for_url(parse_url("about:blank"sv)).has_value());
     EXPECT(!store->entry_for_url(parse_url("data:text/plain,hello"sv)).has_value());
+    EXPECT(store->list_entries().is_empty());
 }
 
 TEST_CASE(disabled_history_store_ignores_updates)
@@ -430,6 +518,7 @@ TEST_CASE(disabled_history_store_ignores_updates)
     auto check_is_empty = [&] {
         EXPECT(!store->entry_for_url(url).has_value());
         EXPECT(store->autocomplete_entries("example"sv, 8).is_empty());
+        EXPECT(store->list_entries().is_empty());
     };
 
     store->record_visit(url, "Example"_string, UnixDateTime::from_seconds_since_epoch(10));
@@ -440,6 +529,19 @@ TEST_CASE(disabled_history_store_ignores_updates)
 
     store->remove_entries_accessed_since(UnixDateTime::from_seconds_since_epoch(0));
     check_is_empty();
+}
+
+TEST_CASE(disabled_history_store_rejects_nonempty_imports)
+{
+    auto store = WebView::HistoryStore::create_disabled();
+    TRY_OR_FAIL(store->record_imported_visits({}));
+
+    auto url = parse_url("https://example.com/"sv);
+    WebView::ImportedHistoryVisit visits[] {
+        WebView::ImportedHistoryVisit::create(url, "Example"_string, UnixDateTime::from_seconds_since_epoch(10), 2).release_value(),
+    };
+    EXPECT(store->record_imported_visits(visits).is_error());
+    EXPECT(!store->entry_for_url(url).has_value());
 }
 
 TEST_CASE(history_entries_accessed_since_can_be_removed)
@@ -673,6 +775,37 @@ TEST_CASE(persisted_history_ranking_signals_track_visit_intent)
     auto store = create_persisted_store(*database);
 
     expect_history_ranking_signals_track_visit_intent(*store);
+}
+
+TEST_CASE(persisted_imported_history_merges_visit_aggregates)
+{
+    auto database = TRY_OR_FAIL(Database::Database::create_memory_backed());
+    auto store = create_persisted_store(*database);
+    expect_imported_history_merges_visit_aggregates(*store);
+    expect_imported_history_handles_invalid_and_overflowing_counts(*store);
+}
+
+TEST_CASE(persisted_imported_history_rolls_back_when_second_visit_fails)
+{
+    auto database = TRY_OR_FAIL(Database::Database::create_memory_backed());
+    auto store = create_persisted_store(*database);
+    TRY_OR_FAIL(database->execute_raw(R"#(
+        CREATE TRIGGER reject_second_visit
+        BEFORE INSERT ON History
+        WHEN NEW.url = 'https://second.example/'
+            AND EXISTS (SELECT 1 FROM History WHERE url = 'https://first.example/')
+        BEGIN
+            SELECT RAISE(ABORT, 'reject second visit');
+        END;
+    )#"sv));
+
+    auto time = UnixDateTime::from_seconds_since_epoch(100);
+    WebView::ImportedHistoryVisit visits[] {
+        WebView::ImportedHistoryVisit::create(parse_url("https://first.example/"sv), {}, time, 1).release_value(),
+        WebView::ImportedHistoryVisit::create(parse_url("https://second.example/"sv), {}, time, 1).release_value(),
+    };
+    EXPECT(store->record_imported_visits(visits).is_error());
+    EXPECT(store->list_entries().is_empty());
 }
 
 TEST_CASE(persisted_omnibox_engagements_are_normalized_and_accumulated)

@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+import { formatBrowserImportCounts } from "./browser-import-counts.js";
+
 const form = document.querySelector("#welcome-form");
 const setupOptions = document.querySelector("#setup-options");
 const startBrowsing = document.querySelector("#start-browsing");
@@ -128,10 +130,30 @@ function updateUpdateChecks() {
     else enableUpdateChecks.closest(".switch-row").remove();
 }
 
+function showImportResult(card, result) {
+    const detail = result && formatBrowserImportCounts(result);
+    if (!detail) return false;
+
+    card.querySelector("#import-title").textContent = "Import complete";
+    card.querySelector("#import-description").textContent = detail;
+    card.querySelector("a").classList.add("hidden");
+    card.classList.add("import-complete");
+    card.querySelector("#import-success-icon").classList.remove("hidden");
+    return true;
+}
+
 function initialize() {
     if (initialized || !settings || !engines || !features) return;
     initialized = true;
 
+    const importCard = document.querySelector("#browser-import");
+    importCard.classList.toggle("hidden", !features.browserImport);
+    const importLink = importCard.querySelector("a");
+    importLink.addEventListener("click", event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        location.replace(importLink.href);
+    });
     document.querySelector("#tab-layout-section").classList.toggle("hidden", !features.verticalTabs);
     updateTabLayout();
     updateColorTheme();
@@ -144,6 +166,9 @@ function initialize() {
     updateUpdateChecks();
     setupOptions.disabled = false;
     startBrowsing.disabled = false;
+    const hasImportResult = features.browserImport && showImportResult(importCard, features.browserImportResult);
+    form.classList.remove("hidden");
+    if (hasImportResult) importCard.focus({ preventScroll: true });
 }
 
 for (const input of tabLayoutInputs) {
