@@ -42,28 +42,31 @@ private:
         Vector<BookmarkItem> bookmarks;
         Vector<BrowserImportVisit> history;
         Vector<URL::URL> tabs;
+        StringView bookmarks_unavailable {};
+        StringView history_unavailable {};
         StringView tabs_unavailable {};
         size_t bookmark_count { 0 };
         size_t bookmark_folder_count { 0 };
         size_t history_count { 0 };
 
-        JsonObject bookmark_summary() const;
         JsonObject summary() const;
     };
 
     static PreparedImport prepare_data(BrowserImportData);
-    void prepare_import(BrowserWindow&, JsonValue const&);
-    void read_source(BrowserWindow&, Source, BrowserImportOptions, Vector<URL::URL> tabs);
-    void did_prepare_import(ErrorOr<PreparedImport>, String source_name = {});
-    void commit_import(BrowserWindow&);
-    void send_error(StringView message, bool preparing, String source_name = {});
+    PreparedImport& prepared_import(Source);
+    void prepare_import(BrowserWindow&, Source, BrowserImportOptions);
+    void did_prepare_import(Source, ErrorOr<PreparedImport>);
+    void commit_import(BrowserWindow&, Source, BrowserImportOptions);
+    void send_preparation_error(StringView message, StringView kind = "selection"sv);
+    void send_commit_result(JsonObject, StringView error = {});
 
     WebView::IsPrivate m_is_private;
     bool m_reading { false };
     NonnullRefPtr<Detail::BrowserImportPageLink> m_link;
     QPointer<QFileDialog> m_picker;
     QMetaObject::Connection m_picker_connection;
-    Optional<PreparedImport> m_prepared;
+    PreparedImport m_chrome_prepared;
+    PreparedImport m_safari_prepared;
 };
 
 }

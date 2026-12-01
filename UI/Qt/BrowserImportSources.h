@@ -29,6 +29,8 @@ struct BrowserImportData {
     JsonArray bookmarks;
     Vector<BrowserImportVisit> history;
     Vector<URL::URL> tabs;
+    StringView bookmarks_unavailable {};
+    StringView history_unavailable {};
     StringView tabs_unavailable {};
 };
 

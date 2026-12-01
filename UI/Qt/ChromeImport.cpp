@@ -7,6 +7,7 @@
 #include <AK/Array.h>
 #include <AK/ByteReader.h>
 #include <AK/Endian.h>
+#include <AK/GenericShorthands.h>
 #include <AK/HashMap.h>
 #include <AK/HashTable.h>
 #include <AK/JsonObject.h>
@@ -31,13 +32,19 @@ namespace Ladybird {
 
 static constexpr i64 CHROME_UNIX_EPOCH_USEC = 11'644'473'600'000'000;
 static constexpr auto INVALID_BOOKMARKS = "Invalid Chrome bookmark file"sv;
+static constexpr auto UNSUPPORTED_BOOKMARKS = "Unsupported Chrome bookmark format"sv;
+static constexpr auto UNREADABLE_BOOKMARKS = "Cannot read the Chrome bookmark file"sv;
 static constexpr auto INVALID_SESSION = "The saved Chrome tab session is malformed."sv;
 static constexpr auto UNSUPPORTED_SESSION = "Ladybird does not support this Chrome tab session format."sv;
 static constexpr auto ENCRYPTED_SESSION = "Chrome encrypted the saved session."sv;
 static constexpr auto UNREADABLE_SESSION = "Cannot read the Chrome tab session."sv;
 static constexpr auto NO_SAVED_SESSION = "This Chrome profile has no saved tab session."sv;
 static constexpr auto NO_IMPORTABLE_TABS = "The saved Chrome session has no importable tabs from regular Chrome windows."sv;
+static constexpr auto INVALID_HISTORY = "Invalid Chrome history database"sv;
 static constexpr auto UNREADABLE_HISTORY = "Cannot read Chrome history. Close Chrome and choose its profile again."sv;
+static constexpr auto HISTORY_TOO_LARGE = "Chrome history is too large to copy for import."sv;
+static constexpr auto NO_SPACE_FOR_HISTORY = "Not enough space to copy Chrome history. Free some space and try again."sv;
+static constexpr auto HISTORY_SNAPSHOT_FAILED = "Could not make a temporary copy of Chrome history."sv;
 static constexpr Array CHROME_SESSION_DIRECTORIES { "Sessions"sv, "Sessions_Encrypted"sv };
 
 static ByteString child_path(StringView directory, StringView name)
@@ -45,23 +52,47 @@ static ByteString child_path(StringView directory, StringView name)
     return ByteString::formatted("{}{}{}", directory, directory.ends_with('/') ? ""sv : "/"sv, name);
 }
 
+static bool is_access_error(Error const& error)
+{
+    return error.is_errno() && (error.code() == EACCES || error.code() == EPERM);
+}
+
+static bool is_source_file_error(Error const& error)
+{
+    return error.is_errno() && first_is_one_of(error.code(), ENOENT, ENOTDIR, ELOOP, EIO, ESTALE, EISDIR, ENXIO, EAGAIN);
+}
+
+static Error source_file_error(Error error, StringView message)
+{
+    if (is_source_file_error(error))
+        return Error::from_string_view(message);
+    return error;
+}
+
 static ErrorOr<ByteBuffer> read_import_file(StringView path, StringView error_message)
 {
     using OpenMode = Core::File::OpenMode;
     auto file = Core::File::open(path, OpenMode::Read | OpenMode::Nonblocking | OpenMode::NoFollow);
     if (file.is_error())
-        return Error::from_string_view(error_message);
+        return source_file_error(file.release_error(), error_message);
     auto status = file.value()->stat();
     static constexpr size_t max_file_size = 128 * MiB;
-    if (status.is_error() || !S_ISREG(status.value().st_mode) || status.value().st_size < 0 || static_cast<u64>(status.value().st_size) > max_file_size)
+    if (status.is_error())
+        return source_file_error(status.release_error(), error_message);
+    if (!S_ISREG(status.value().st_mode) || status.value().st_size < 0 || static_cast<u64>(status.value().st_size) > max_file_size)
         return Error::from_string_view(error_message);
 
     auto contents = TRY(ByteBuffer::create_uninitialized(static_cast<size_t>(status.value().st_size)));
-    if (file.value()->read_until_filled(contents.bytes()).is_error())
+    if (auto read = file.value()->read_until_filled(contents.bytes()); read.is_error()) {
+        if (read.error().is_errno())
+            return source_file_error(read.release_error(), error_message);
         return Error::from_string_view(error_message);
+    }
     u8 extra_byte;
     auto extra = file.value()->read_some({ &extra_byte, 1 });
-    if (extra.is_error() || !extra.value().is_empty())
+    if (extra.is_error())
+        return source_file_error(extra.release_error(), error_message);
+    if (!extra.value().is_empty())
         return Error::from_string_view(error_message);
     return contents;
 }
@@ -105,11 +136,13 @@ static ErrorOr<JsonObject> import_bookmark(JsonObject const& source)
 static ErrorOr<void> import_bookmark_file(ReadonlyBytes contents, JsonArray& bookmarks)
 {
     auto document = JsonValue::from_string({ reinterpret_cast<char const*>(contents.data()), contents.size() });
+    if (document.is_error() && document.error().kind() != Error::Kind::StringLiteral)
+        return document.release_error();
     if (document.is_error() || !document.value().is_object())
         return Error::from_string_view(INVALID_BOOKMARKS);
     auto const& object = document.value().as_object();
     if (object.get_integer<int>("version"sv) != 1)
-        return Error::from_string_literal("Unsupported Chrome bookmark format");
+        return Error::from_string_view(UNSUPPORTED_BOOKMARKS);
     auto roots = object.get_object("roots"sv);
     if (!roots.has_value())
         return Error::from_string_view(INVALID_BOOKMARKS);
@@ -129,34 +162,52 @@ static ErrorOr<void> import_bookmark_file(ReadonlyBytes contents, JsonArray& boo
 
 static ErrorOr<JsonArray> import_bookmarks(StringView profile)
 {
-    static constexpr auto unreadable_bookmarks = "Cannot read the Chrome bookmark file"sv;
     JsonArray bookmarks;
-    bool found_store = false;
     for (auto name : { "Bookmarks"sv, "AccountBookmarks"sv }) {
         auto path = child_path(profile, name);
         auto status = Core::System::lstat(path);
         if (status.is_error()) {
             if (status.error().is_errno() && status.error().code() == ENOENT)
                 continue;
-            return Error::from_string_view(unreadable_bookmarks);
+            return source_file_error(status.release_error(), UNREADABLE_BOOKMARKS);
         }
-        auto contents = TRY(read_import_file(path, unreadable_bookmarks));
+        auto contents = TRY(read_import_file(path, UNREADABLE_BOOKMARKS));
         TRY(import_bookmark_file(contents.bytes(), bookmarks));
-        found_store = true;
     }
-    if (!found_store)
-        return Error::from_string_view(unreadable_bookmarks);
     return bookmarks;
 }
 
-static StringView history_text_column(sqlite3_stmt* statement, int column)
+static Error history_database_error(int result)
+{
+    switch (result) {
+    case SQLITE_NOMEM:
+        return Error::from_errno(ENOMEM);
+    case SQLITE_FULL:
+        return Error::from_string_view(NO_SPACE_FOR_HISTORY);
+    case SQLITE_BUSY:
+    case SQLITE_CANTOPEN:
+    case SQLITE_CORRUPT:
+    case SQLITE_ERROR:
+    case SQLITE_IOERR:
+    case SQLITE_LOCKED:
+    case SQLITE_NOTADB:
+    case SQLITE_READONLY:
+    case SQLITE_SCHEMA:
+    case SQLITE_TOOBIG:
+        return Error::from_string_view(UNREADABLE_HISTORY);
+    default:
+        return Error::from_string_literal("Could not query the Chrome history database.");
+    }
+}
+
+static ErrorOr<StringView> history_text_column(sqlite3_stmt* statement, int column)
 {
     if (sqlite3_column_type(statement, column) != SQLITE_TEXT)
-        return {};
+        return StringView {};
     auto* text = sqlite3_column_text(statement, column);
     if (!text)
-        return {};
-    return { reinterpret_cast<char const*>(text), static_cast<size_t>(sqlite3_column_bytes(statement, column)) };
+        return Error::from_errno(ENOMEM);
+    return StringView { reinterpret_cast<char const*>(text), static_cast<size_t>(sqlite3_column_bytes(statement, column)) };
 }
 
 static ErrorOr<Vector<BrowserImportVisit>> read_history_database(ByteString const& path)
@@ -168,8 +219,10 @@ static ErrorOr<Vector<BrowserImportVisit>> read_history_database(ByteString cons
 #endif
     auto open_result = sqlite3_open_v2(path.characters(), &database, flags, nullptr);
     ScopeGuard close_database = [&] { sqlite3_close(database); };
-    if (open_result != SQLITE_OK || sqlite3_db_config(database, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, nullptr) != SQLITE_OK)
-        return Error::from_string_view(UNREADABLE_HISTORY);
+    if (open_result != SQLITE_OK)
+        return history_database_error(open_result);
+    if (auto result = sqlite3_db_config(database, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, nullptr); result != SQLITE_OK)
+        return history_database_error(result);
 
     static constexpr auto query = R"SQL(
         SELECT urls.url, urls.title, COUNT(*), MAX(visits.visit_time)
@@ -180,12 +233,12 @@ static ErrorOr<Vector<BrowserImportVisit>> read_history_database(ByteString cons
     sqlite3_stmt* statement = nullptr;
     auto prepare_result = sqlite3_prepare_v3(database, query, -1, SQLITE_PREPARE_NO_VTAB, &statement, nullptr);
     if (prepare_result == SQLITE_ERROR)
-        return Error::from_string_literal("Invalid Chrome history database");
+        return Error::from_string_view(INVALID_HISTORY);
     if (prepare_result != SQLITE_OK)
-        return Error::from_string_view(UNREADABLE_HISTORY);
+        return history_database_error(prepare_result);
     ScopeGuard finalize_statement = [&] { sqlite3_finalize(statement); };
-    if (sqlite3_bind_int64(statement, 1, CHROME_UNIX_EPOCH_USEC) != SQLITE_OK)
-        return Error::from_string_view(UNREADABLE_HISTORY);
+    if (auto result = sqlite3_bind_int64(statement, 1, CHROME_UNIX_EPOCH_USEC); result != SQLITE_OK)
+        return history_database_error(result);
 
     Vector<BrowserImportVisit> history;
     for (;;) {
@@ -193,15 +246,15 @@ static ErrorOr<Vector<BrowserImportVisit>> read_history_database(ByteString cons
         if (result == SQLITE_DONE)
             return history;
         if (result != SQLITE_ROW)
-            return Error::from_string_view(UNREADABLE_HISTORY);
+            return history_database_error(result);
 
-        auto url_bytes = history_text_column(statement, 0);
+        auto url_bytes = TRY(history_text_column(statement, 0));
         if (url_bytes.is_empty() || url_bytes.contains('\0') || !Utf8View { url_bytes }.validate(AllowLonelySurrogates::No))
             continue;
         auto url = URL::Parser::basic_parse(url_bytes);
         if (!url.has_value())
             continue;
-        auto title_bytes = history_text_column(statement, 1);
+        auto title_bytes = TRY(history_text_column(statement, 1));
         Optional<String> title;
         if (!title_bytes.is_empty() && Utf8View { title_bytes }.validate(AllowLonelySurrogates::No))
             title = String::from_utf8_without_validation(title_bytes.bytes());
@@ -219,7 +272,7 @@ static ErrorOr<Optional<struct stat>> history_file_status(StringView path)
     if (status.is_error()) {
         if (status.error().code() == ENOENT)
             return Optional<struct stat> {};
-        return status.release_error();
+        return source_file_error(status.release_error(), UNREADABLE_HISTORY);
     }
     if (!S_ISREG(status.value().st_mode) || status.value().st_size < 0)
         return Error::from_string_view(UNREADABLE_HISTORY);
@@ -241,6 +294,14 @@ static bool same_history_file(struct stat const& before, struct stat const& afte
 
 static ErrorOr<void> copy_history_snapshot(StringView profile, StringView destination)
 {
+    auto snapshot_write_error = [](Error error) {
+        if (error.is_errno() && first_is_one_of(error.code(), ENOSPC, EDQUOT))
+            return Error::from_string_view(NO_SPACE_FOR_HISTORY);
+        if (is_access_error(error) || is_source_file_error(error))
+            return Error::from_string_view(HISTORY_SNAPSHOT_FAILED);
+        return error;
+    };
+
     struct SnapshotFile {
         StringView name;
         Optional<struct stat> status {};
@@ -254,7 +315,7 @@ static ErrorOr<void> copy_history_snapshot(StringView profile, StringView destin
             continue;
         auto size = static_cast<u64>(file.status->st_size);
         if (size > maximum_snapshot_size - total_size)
-            return Error::from_string_literal("Chrome history is too large to copy for import.");
+            return Error::from_string_view(HISTORY_TOO_LARGE);
         total_size += size;
     }
     if (!files[0].status.has_value())
@@ -269,12 +330,19 @@ static ErrorOr<void> copy_history_snapshot(StringView profile, StringView destin
         auto source = TRY(Core::File::open(child_path(profile, file.name), OpenMode::Read | OpenMode::Nonblocking | OpenMode::NoFollow));
         if (!same_history_file(*file.status, TRY(source->stat())))
             return Error::from_string_view(UNREADABLE_HISTORY);
-        auto target = TRY(Core::File::open(child_path(destination, file.name), OpenMode::Write, 0600));
+        auto target = Core::File::open(child_path(destination, file.name), OpenMode::Write, 0600);
+        if (target.is_error())
+            return snapshot_write_error(target.release_error());
         auto remaining = static_cast<u64>(file.status->st_size);
         while (remaining > 0) {
             auto bytes = buffer.span().trim(min(remaining, static_cast<u64>(buffer.size())));
-            TRY(source->read_until_filled(bytes));
-            TRY(target->write_until_depleted(bytes));
+            if (auto read = source->read_until_filled(bytes); read.is_error()) {
+                if (read.error().is_errno())
+                    return read.release_error();
+                return Error::from_string_view(UNREADABLE_HISTORY);
+            }
+            if (auto written = target.value()->write_until_depleted(bytes); written.is_error())
+                return snapshot_write_error(written.release_error());
             remaining -= bytes.size();
         }
     }
@@ -292,24 +360,20 @@ static ErrorOr<Vector<BrowserImportVisit>> import_history(StringView profile)
 {
     auto canonical_profile = FileSystem::real_path(profile);
     if (canonical_profile.is_error())
-        return Error::from_string_view(UNREADABLE_HISTORY);
+        return source_file_error(canonical_profile.release_error(), UNREADABLE_HISTORY);
+    if (!TRY(history_file_status(child_path(canonical_profile.value(), "History"sv))).has_value())
+        return Vector<BrowserImportVisit> {};
 
     // SQLite can create WAL sidecars even when it opens the database read-only.
     // Open only the private copy, including when the source is on the Flatpak document portal.
     QTemporaryDir snapshot;
     if (!snapshot.isValid())
-        return Error::from_string_literal("Could not create a temporary copy of Chrome history.");
+        return Error::from_string_view(HISTORY_SNAPSHOT_FAILED);
     auto directory = FileSystem::real_path(ak_byte_string_from_qstring(snapshot.path()));
     if (directory.is_error())
-        return Error::from_string_literal("Could not resolve the temporary location for Chrome history.");
-    if (auto copied = copy_history_snapshot(canonical_profile.value(), directory.value()); copied.is_error()) {
-        auto error = copied.release_error();
-        if (!error.is_errno())
-            return error;
-        if (error.code() == ENOSPC || error.code() == EDQUOT)
-            return Error::from_string_literal("Not enough space to copy Chrome history. Free some space and try again.");
-        return Error::from_string_view(UNREADABLE_HISTORY);
-    }
+        return Error::from_string_view(HISTORY_SNAPSHOT_FAILED);
+    if (auto copied = copy_history_snapshot(canonical_profile.value(), directory.value()); copied.is_error())
+        return source_file_error(copied.release_error(), UNREADABLE_HISTORY);
     return read_history_database(child_path(directory.value(), "History"sv));
 }
 
@@ -524,7 +588,7 @@ static ErrorOr<Vector<URL::URL>> import_tabs(StringView profile)
         if (status.is_error()) {
             if (status.error().is_errno() && status.error().code() == ENOENT)
                 continue;
-            return Error::from_string_view(UNREADABLE_SESSION);
+            return source_file_error(status.release_error(), UNREADABLE_SESSION);
         }
         if (!S_ISDIR(status.value().st_mode))
             return Error::from_string_view(UNREADABLE_SESSION);
@@ -542,13 +606,15 @@ static ErrorOr<Vector<URL::URL>> import_tabs(StringView profile)
             }
         }
         if (files.has_error())
-            return Error::from_string_view(UNREADABLE_SESSION);
+            return source_file_error(files.error(), UNREADABLE_SESSION);
     }
     if (newest_file.is_empty())
         return Error::from_string_view(NO_SAVED_SESSION);
     if (encrypted) {
         auto status = Core::System::lstat(newest_file);
-        if (status.is_error() || !S_ISREG(status.value().st_mode))
+        if (status.is_error())
+            return source_file_error(status.release_error(), UNREADABLE_SESSION);
+        if (!S_ISREG(status.value().st_mode))
             return Error::from_string_view(UNREADABLE_SESSION);
         return Error::from_string_view(ENCRYPTED_SESSION);
     }
@@ -556,18 +622,31 @@ static ErrorOr<Vector<URL::URL>> import_tabs(StringView profile)
     return parse_session(contents.bytes());
 }
 
-static bool has_chrome_profile_files(StringView profile)
+static ErrorOr<bool> has_chrome_profile_files(StringView profile)
 {
-    for (auto name : { "Preferences"sv, "Bookmarks"sv, "AccountBookmarks"sv, "History"sv }) {
+    Optional<Error> access_error;
+    auto has_marker = [&](StringView name, auto is_expected_type) -> ErrorOr<bool> {
         auto status = Core::System::lstat(child_path(profile, name));
-        if (!status.is_error() && S_ISREG(status.value().st_mode))
+        if (!status.is_error())
+            return is_expected_type(status.value().st_mode);
+        auto error = status.release_error();
+        if (is_access_error(error)) {
+            access_error = move(error);
+        } else if (!is_source_file_error(error)) {
+            return error;
+        }
+        return false;
+    };
+    for (auto name : { "Preferences"sv, "Bookmarks"sv, "AccountBookmarks"sv, "History"sv }) {
+        if (TRY(has_marker(name, [](mode_t mode) { return S_ISREG(mode); })))
             return true;
     }
     for (auto name : CHROME_SESSION_DIRECTORIES) {
-        auto status = Core::System::lstat(child_path(profile, name));
-        if (!status.is_error() && S_ISDIR(status.value().st_mode))
+        if (TRY(has_marker(name, [](mode_t mode) { return S_ISDIR(mode); })))
             return true;
     }
+    if (access_error.has_value())
+        return access_error.release_value();
     return false;
 }
 
@@ -579,26 +658,63 @@ ErrorOr<BrowserImportData> read_chrome_import(ByteString const& profile_path, Br
     while (profile.length() > 1 && profile.ends_with('/'))
         profile = profile.substring_view(0, profile.length() - 1);
     auto status = Core::System::lstat(profile);
-    if (status.is_error() || !S_ISDIR(status.value().st_mode))
-        return Error::from_string_literal("Cannot read the Chrome profile folder");
+    if (status.is_error())
+        return source_file_error(status.release_error(), "Cannot read the Chrome profile folder"sv);
+    if (!S_ISDIR(status.value().st_mode) || !TRY(has_chrome_profile_files(profile)))
+        return Error::from_string_literal("Choose a Chrome profile folder, such as Default or Profile 1.");
 
     BrowserImportData data;
+    auto combined = (options.bookmarks && options.history) || (options.tabs && (options.bookmarks || options.history));
+    Optional<Error> access_error;
+    Optional<Error> store_error;
+    auto read_store = [&](auto result, auto& items, StringView& unavailable, StringView warning, auto... known_failures) -> ErrorOr<void> {
+        if (!result.is_error()) {
+            items = result.release_value();
+            return {};
+        }
+        auto error = result.release_error();
+        if (!combined)
+            return error;
+        if (is_access_error(error)) {
+            access_error = move(error);
+        } else if (error.kind() != Error::Kind::StringLiteral || !error.string_literal().is_one_of(known_failures...)) {
+            return error;
+        } else if (!store_error.has_value()) {
+            store_error = move(error);
+        }
+        unavailable = warning;
+        return {};
+    };
     if (options.bookmarks)
-        data.bookmarks = TRY(import_bookmarks(profile));
+        TRY(read_store(import_bookmarks(profile), data.bookmarks, data.bookmarks_unavailable, "Cannot import bookmarks from this Chrome profile."sv,
+            INVALID_BOOKMARKS, UNSUPPORTED_BOOKMARKS, UNREADABLE_BOOKMARKS));
     if (options.history)
-        data.history = TRY(import_history(profile));
+        TRY(read_store(import_history(profile), data.history, data.history_unavailable, "Cannot import history from this Chrome profile."sv,
+            INVALID_HISTORY, UNREADABLE_HISTORY, HISTORY_TOO_LARGE, NO_SPACE_FOR_HISTORY, HISTORY_SNAPSHOT_FAILED));
     if (options.tabs) {
         auto tabs = import_tabs(profile);
-        if (tabs.is_error()) {
-            auto error = tabs.release_error();
-            if (error.kind() != Error::Kind::StringLiteral)
-                return error;
-            if (!options.bookmarks && !options.history && !has_chrome_profile_files(profile))
-                return Error::from_string_literal("Choose a Chrome profile folder, such as Default or Profile 1.");
-            data.tabs_unavailable = error.string_literal();
-        } else {
+        if (!tabs.is_error()) {
             data.tabs = tabs.release_value();
+        } else {
+            auto error = tabs.release_error();
+            if (combined && is_access_error(error)) {
+                access_error = move(error);
+                data.tabs_unavailable = UNREADABLE_SESSION;
+            } else {
+                auto reason = error.string_literal();
+                if (error.kind() != Error::Kind::StringLiteral || !reason.is_one_of(INVALID_SESSION, UNSUPPORTED_SESSION, ENCRYPTED_SESSION, UNREADABLE_SESSION, NO_SAVED_SESSION, NO_IMPORTABLE_TABS))
+                    return error;
+                auto checking_for_any_data = (options.bookmarks || options.history) && data.bookmarks.is_empty() && data.history.is_empty();
+                if (reason != NO_SAVED_SESSION || !checking_for_any_data)
+                    data.tabs_unavailable = reason;
+            }
         }
+    }
+    if (data.bookmarks.is_empty() && data.history.is_empty() && data.tabs.is_empty()) {
+        if (access_error.has_value())
+            return access_error.release_value();
+        if (store_error.has_value())
+            return store_error.release_value();
     }
     return data;
 }

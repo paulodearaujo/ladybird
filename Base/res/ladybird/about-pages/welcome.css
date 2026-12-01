@@ -152,9 +152,13 @@ section {
 }
 
 .import-entry:focus-visible,
-.import-feedback:focus-visible {
+.browser-import :is(button, summary, input):focus-visible {
     outline: 2px solid var(--focus-edge);
     outline-offset: 2px;
+}
+
+.browser-import :is(button, summary, input):focus-visible {
+    box-shadow: none;
 }
 
 .control-row > label {
@@ -206,12 +210,19 @@ form :is(.primary-button, .secondary-button) {
     margin-bottom: var(--setup-space-section);
 }
 
-.import-header h1 {
+.browser-import .import-header h1 {
+    margin-top: 0;
+    font-size: clamp(24px, 5vw, 30px);
+    line-height: 1.2;
+}
+
+.browser-import .import-header > p {
     margin-top: var(--setup-space-tight);
 }
 
 .back-link {
     min-height: var(--setup-control-height);
+    margin-bottom: var(--setup-space);
     padding: 0;
     border: none;
     background: none;
@@ -222,19 +233,9 @@ form :is(.primary-button, .secondary-button) {
     cursor: pointer;
 }
 
-.back-link:disabled {
-    color: var(--muted);
-    cursor: default;
-}
-
 .browser-import fieldset {
     gap: 0;
-    min-width: 0;
-    margin-top: 0;
-}
-
-.browser-import .import-options {
-    gap: var(--setup-space-section);
+    margin-top: var(--setup-space);
 }
 
 .browser-import legend {
@@ -242,81 +243,118 @@ form :is(.primary-button, .secondary-button) {
     font-weight: 600;
 }
 
-.import-sources {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--setup-space-tight);
-}
-
 .import-sources .choice-card {
     display: flex;
-    flex: 1 0 min(132px, 100%);
+    justify-content: space-between;
     align-items: center;
-    min-height: var(--setup-control-height);
+    min-height: 48px;
     padding: var(--setup-space-tight) var(--setup-space);
-}
-
-.import-options .switch-row {
-    gap: var(--setup-space-tight);
-}
-
-.import-options .switch-row:has(input:enabled) {
+    border: none;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    text-align: start;
     cursor: pointer;
 }
 
-.import-note,
-.import-feedback {
+.import-sources .choice-card:hover {
+    background: var(--control);
+}
+
+.import-sources .choice-card::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+}
+
+.import-disclosure {
+    display: block;
+    padding: 0 var(--setup-space);
+}
+
+.import-disclosure summary {
+    margin-inline: calc(-1 * var(--setup-space));
+    padding: 12px var(--setup-space);
+    border-radius: var(--card-radius);
+    font-weight: 600;
+}
+
+.import-disclosure summary:focus-visible {
+    outline-offset: -2px;
+}
+
+.import-disclosure[open] > :last-child,
+.import-disclosure[open] > button {
+    margin-bottom: var(--setup-space-tight);
+}
+
+.import-disclosure[open] > p {
+    margin-bottom: var(--setup-space-tight);
+}
+
+.browser-import summary,
+#import-options .switch-row {
+    cursor: pointer;
+}
+
+.browser-import #change-chrome-profile {
+    align-self: flex-start;
+    margin: var(--setup-space-tight) 0 0;
+}
+
+.browser-import :is(.switch-row, .primary-button, .secondary-button) {
+    min-height: 44px;
+}
+
+#import-options .switch-row {
+    gap: var(--setup-space-tight);
+}
+
+#import-options input {
+    flex: none;
+}
+
+.import-count,
+.import-outcome dd {
+    margin-inline-start: auto;
+    text-align: end;
+}
+
+.import-outcome dt,
+.import-outcome dd {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+}
+
+.import-outcome dd {
+    flex: 0 1 auto;
+    color: var(--muted);
+}
+
+.browser-import :is(.import-note, #import-status, .import-disclosure p) {
     line-height: 1.45;
     overflow-wrap: anywhere;
 }
 
-.import-note {
-    max-width: 64ch;
-}
-
-.import-note summary {
-    cursor: pointer;
-}
-
-.import-note[open] > p,
-#safari-tabs-note {
-    margin-top: var(--setup-space-tight);
-}
-
-.import-feedback {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: var(--setup-space-tight);
-    background: var(--surface);
-}
-
-.import-options:not(.hidden) + .import-feedback,
-.import-feedback + .import-feedback,
-#import-status:not(:empty) {
+.browser-import .import-note,
+.browser-import #import-status.waiting {
     margin-top: var(--setup-space);
 }
 
-.import-feedback :empty {
-    display: none;
+.browser-import #import-status:not(.waiting) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
 }
 
-.import-feedback h2 {
-    font-size: 16px;
-}
-
-.import-feedback.error h2,
-#import-warning h2 {
-    color: var(--error);
-}
-
-#import-omissions {
-    color: var(--muted);
-}
-
-.browser-import .secondary-button:disabled {
-    color: var(--muted);
-    background: var(--control);
-    cursor: default;
+.browser-import button[aria-disabled="true"] {
+    cursor: wait;
 }
 
 #welcome-form .color-swatch {

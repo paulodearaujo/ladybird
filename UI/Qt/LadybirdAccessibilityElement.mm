@@ -76,7 +76,7 @@ static bool is_ignored_role(StringView role, String const& name)
 
 static bool is_navigation_leaf_role(StringView role)
 {
-    return role == "link"sv || role == "button"sv
+    return role == "link"sv || role == "button"sv || role == "html-summary"sv
         || role == "heading"sv || role == "menuitem"sv
         || role == "tab"sv || role == "radio"sv
         || role == "checkbox"sv || role == "img"sv
@@ -87,6 +87,8 @@ static NSAccessibilityRole aria_role_to_ns_role(StringView role)
 {
     if (role == "button"sv)
         return NSAccessibilityButtonRole;
+    if (role == "html-summary"sv)
+        return NSAccessibilityDisclosureTriangleRole;
     if (role == "link"sv)
         return NSAccessibilityLinkRole;
     if (role == "heading"sv)
@@ -354,7 +356,9 @@ static NSString* nsStringFromAK(String const& string)
     // A row or tree item whose depth is known advertises it, as WebKit's outline rows and Blink's rows and tree items
     // do — and only then, so a depth nobody authored never reads as 0.
     if ((role_sv == "row"sv || role_sv == "treeitem"sv) && data->hierarchical_level > 0)
-        return [attributes arrayByAddingObject:NSAccessibilityDisclosureLevelAttribute];
+        attributes = [attributes arrayByAddingObject:NSAccessibilityDisclosureLevelAttribute];
+    if (data->expanded_state != WebView::AccessibilityNodeData::ExpandedState::NotApplicable)
+        attributes = [attributes arrayByAddingObject:NSAccessibilityExpandedAttribute];
     return attributes;
 }
 
@@ -436,6 +440,13 @@ static NSString* nsStringFromAK(String const& string)
         return nsStringFromAK(data->details->description);
     }
 
+    using ExpandedState = WebView::AccessibilityNodeData::ExpandedState;
+    if ([attribute isEqualToString:NSAccessibilityExpandedAttribute]) {
+        if (!data || data->expanded_state == ExpandedState::NotApplicable)
+            return nil;
+        return @(data->expanded_state == ExpandedState::Expanded);
+    }
+
     if ([attribute isEqualToString:NSAccessibilityValueAttribute]) {
         if (!data)
             return nil;
@@ -445,6 +456,8 @@ static NSString* nsStringFromAK(String const& string)
         // AXValue returns AXSelected for a tab.
         if (data->role.bytes_as_string_view() == "tab"sv)
             return @(data->is_selected);
+        if (data->role.bytes_as_string_view() == "html-summary"sv)
+            return @(data->expanded_state == ExpandedState::Expanded);
         // A checkable control's value is its checked state as 0, 1 or 2: WebKit's AXCoreObject::value() hands out
         // checkboxOrRadioValue() (AccessibilityButtonState Off/On/Mixed) for every role with a checked state,
         // Gecko's mozCheckboxAccessible moxValue and Blink's AXValue return the same numbers, and VoiceOver reads
@@ -1197,7 +1210,7 @@ static NSString* nsStringFromAK(String const& string)
         return @[];
 
     auto role = data->role.bytes_as_string_view();
-    if (role == "button"sv || role == "link"sv || role == "checkbox"sv
+    if (role == "button"sv || role == "html-summary"sv || role == "link"sv || role == "checkbox"sv
         || role == "radio"sv || role == "menuitem"sv || role == "tab"sv)
         return @[ NSAccessibilityPressAction ];
 

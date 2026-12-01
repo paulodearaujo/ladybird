@@ -93,7 +93,7 @@ static ErrorOr<ByteBuffer> read_member(archive& reader, archive_entry& entry, si
         return Error::from_string_literal("A Safari archive entry has no valid size");
     auto size = static_cast<size_t>(declared_size);
     if (size > MAX_MEMBER_SIZE || size > MAX_EXPANDED_SIZE - expanded_size)
-        return Error::from_string_literal("The expanded Safari archive exceeds the import size limit");
+        return Error::from_errno(EFBIG);
 
     auto bytes = TRY(ByteBuffer::create_uninitialized(size));
     size_t offset = 0;
@@ -268,14 +268,17 @@ ErrorOr<BrowserImportData> read_safari_import(ByteString const& archive_path, Br
         return data;
 
     auto fd = open(archive_path.characters(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0)
+    if (fd < 0) {
+        if (errno == EACCES || errno == EPERM)
+            return Error::from_errno(errno);
         return Error::from_string_literal("Could not open the Safari archive");
+    }
     ScopeGuard close_file = [&] { close(fd); };
     struct stat archive_stat;
     if (fstat(fd, &archive_stat) < 0 || !S_ISREG(archive_stat.st_mode))
         return Error::from_string_literal("The Safari archive must be a regular file");
     if (archive_stat.st_size > static_cast<off_t>(MAX_ARCHIVE_SIZE))
-        return Error::from_string_literal("The Safari archive exceeds the import size limit");
+        return Error::from_errno(EFBIG);
 
     // libarchive converts ZIP filenames to the current locale. Keep that conversion
     // UTF-8 for localized exports without changing the process-wide locale.
@@ -307,7 +310,7 @@ ErrorOr<BrowserImportData> read_safari_import(ByteString const& archive_path, Br
         if (status != ARCHIVE_OK)
             return Error::from_string_literal("Could not read the Safari ZIP archive");
         if (++entry_count > MAX_ARCHIVE_ENTRIES)
-            return Error::from_string_literal("The Safari archive contains too many entries");
+            return Error::from_errno(EFBIG);
         if (archive_entry_filetype(entry) != AE_IFREG)
             continue;
 

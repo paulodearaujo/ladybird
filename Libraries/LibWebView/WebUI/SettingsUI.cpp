@@ -243,8 +243,9 @@ void SettingsUI::load_features()
     features.set("primaryPaste"_string, application.supports_clipboard_type(Application::ClipboardType::Selection));
     features.set("verticalTabs"_string, application.supports_vertical_tabs());
     features.set("geolocation"_string, Core::GeolocationProvider::is_available());
-    if (host() == "welcome"sv) {
-        features.set("browserImport"sv, client().is_private() == IsPrivate::No && WebUI::page_for_host("browser-import"sv).has_value());
+    bool const can_import_browser_data = client().is_private() == IsPrivate::No && WebUI::page_for_host("browser-import"sv).has_value();
+    features.set("browserImport"sv, can_import_browser_data);
+    if (can_import_browser_data) {
         if (auto* view = view_if_exists()) {
             if (auto const& result = view->browser_import_result(); result.has_value())
                 features.set("browserImportResult"sv, *result);

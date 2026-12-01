@@ -36,6 +36,7 @@
 #include <LibWeb/HTML/HTMLOptionElement.h>
 #include <LibWeb/HTML/HTMLProgressElement.h>
 #include <LibWeb/HTML/HTMLSelectElement.h>
+#include <LibWeb/HTML/HTMLSummaryElement.h>
 #include <LibWeb/HTML/HTMLTableCellElement.h>
 #include <LibWeb/HTML/HTMLTableElement.h>
 #include <LibWeb/HTML/HTMLTableRowElement.h>
@@ -800,7 +801,10 @@ i64 AccessibilityTreeNode::serialize_node_as_node_data(Vector<WebView::Accessibi
                     node_data.checked_state = WebView::AccessibilityNodeData::CheckedState::Mixed;
             }
 
-            if (auto const* details = as_if<HTML::HTMLDetailsElement>(element)) {
+            auto const* summary = as_if<HTML::HTMLSummaryElement>(element);
+            if (auto details = summary ? summary->associated_details_element() : nullptr) {
+                if (node_data.role == "button"sv)
+                    node_data.role = "html-summary"_string;
                 node_data.expanded_state = details->has_attribute(HTML::AttributeNames::open)
                     ? WebView::AccessibilityNodeData::ExpandedState::Expanded
                     : WebView::AccessibilityNodeData::ExpandedState::Collapsed;

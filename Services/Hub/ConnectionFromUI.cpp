@@ -44,7 +44,15 @@ ConnectionFromUI::ConnectionFromUI(NonnullOwnPtr<IPC::Transport> transport)
     };
     WebView::ApplicationWebUI::set_callbacks({
         .on_open = [this](u64 id, String const& host, WebView::IsPrivate is_private) { async_web_ui_opened(id, host, is_private); },
-        .on_message = [this](u64 id, String name, JsonValue data) { async_web_ui_message(id, move(name), move(data)); },
+        .on_message = [this](u64 id, String name, JsonValue data) {
+            if (name == "loadBrowserImportSources"sv) {
+                if (auto* web_ui = WebView::ApplicationWebUI::find(id); web_ui && web_ui->host() == "browser-import"sv) {
+                    if (auto* view = web_ui->view_if_exists(); view && view->is_private() == WebView::IsPrivate::No)
+                        view->clear_browser_import_result();
+                }
+            }
+            async_web_ui_message(id, move(name), move(data));
+        },
         .on_close = [this](u64 id) { async_web_ui_closed(id); },
     });
     (void)WebView::TabPerformanceMonitor::the();

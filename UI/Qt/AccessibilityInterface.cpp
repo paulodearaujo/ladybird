@@ -114,6 +114,7 @@ static bool is_leaf_like_container_role(StringView role)
 {
     return role == "link"sv
         || role == "button"sv
+        || role == "html-summary"sv
         || role == "heading"sv
         || role == "img"sv
         || role == "image"sv
@@ -278,7 +279,7 @@ void* AccessibilityInterface::interface_cast(QAccessible::InterfaceType type)
         // GetGTypeInterfaceMask() gives a text field AtkText from its role) expose it unconditionally.
         if (is_text_control(*data))
             return static_cast<QAccessibleTextInterface*>(this);
-        if (role == "link"sv || role == "button"sv || role == "heading"sv
+        if (role == "link"sv || role == "button"sv || role == "html-summary"sv || role == "heading"sv
             || role == "img"sv || role == "image"sv || role == "menuitem"sv
             || role == "tab"sv || role == "checkbox"sv || role == "radio"sv
             || role == "listitem"sv)
@@ -458,7 +459,7 @@ QAccessible::Role AccessibilityInterface::map_role() const
 
     if (role == "document"sv)
         return QAccessible::WebDocument;
-    if (role == "button"sv)
+    if (role == "button"sv || role == "html-summary"sv)
         return QAccessible::Button;
     if (role == "link"sv)
         return QAccessible::Link;
@@ -583,6 +584,7 @@ QAccessible::State AccessibilityInterface::state() const
     // returns False for any focusable object — which causes sentence-contents extension to run past paragraph
     // boundaries and pull in the *entire* document.
     bool role_is_focusable = role == "button"sv
+        || role == "html-summary"sv
         || role == "link"sv
         || role == "textbox"sv
         || role == "searchbox"sv
@@ -695,7 +697,7 @@ QStringList AccessibilityInterface::actionNames() const
 
     QStringList actions;
     auto role = data->role.bytes_as_string_view();
-    if (role == "button"sv || role == "link"sv || role == "checkbox"sv
+    if (role == "button"sv || role == "html-summary"sv || role == "link"sv || role == "checkbox"sv
         || role == "radio"sv || role == "menuitem"sv || role == "tab"sv
         || role == "switch"sv || role == "menuitemcheckbox"sv || role == "menuitemradio"sv)
         actions << QAccessibleActionInterface::pressAction();
@@ -1307,6 +1309,8 @@ QVariant AccessibilityInterface::attributeValue(QAccessible::Attribute key) cons
         attrs[QStringLiteral("tag")] = QStringLiteral("th");
     else if (role == "button"sv)
         attrs[QStringLiteral("tag")] = QStringLiteral("button");
+    else if (role == "html-summary"sv)
+        attrs[QStringLiteral("tag")] = QStringLiteral("summary");
     else if (role == "textbox"sv || role == "searchbox"sv)
         attrs[QStringLiteral("tag")] = QStringLiteral("input");
     else if (role == "form"sv)

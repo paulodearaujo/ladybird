@@ -159,6 +159,7 @@ public:
     BrowsingSession& session() const { return *m_session; }
 
     void set_browser_import_result(JsonObject const& result) { m_browser_import_result = result; }
+    void clear_browser_import_result() { m_browser_import_result.clear(); }
     Optional<JsonObject> const& browser_import_result() const { return m_browser_import_result; }
 
     // Asks the user, unless an identical prompt is already up, in which case its answer goes to every request for it.

@@ -18,76 +18,73 @@ SPDX-License-Identifier: BSD-2-Clause
         <main>
             <form id="browser-import-form" class="browser-import" autocomplete="off">
                 <header class="import-header">
-                    <button id="back-to-setup" class="back-link" type="button">Back to setup</button>
-                    <h1>Import browser data</h1>
-                    <p class="muted">Ladybird copies your data. Your other browser stays unchanged.</p>
+                    <button id="change-browser" class="back-link hidden" type="button">Change browser</button>
+                    <h1 id="import-title" tabindex="-1">Import browser data</h1>
+                    <p id="import-description" class="muted">Your other browser’s data stays unchanged.</p>
                 </header>
-                <fieldset id="import-options" class="import-options hidden" disabled>
-                    <p id="single-source" class="import-note hidden"></p>
-                    <fieldset id="source-choices">
-                        <legend>Import from</legend>
-                        <div class="import-sources">
-                            <label class="choice-card hidden">
-                                <input type="radio" name="source" value="chrome" />
-                                Chrome
-                            </label>
-                            <label class="choice-card hidden">
-                                <input type="radio" name="source" value="safari" />
-                                Safari
-                            </label>
-                        </div>
-                    </fieldset>
-                    <fieldset>
-                        <legend>What to import</legend>
-                        <div class="switch-list">
-                            <label class="switch-row control-row">
-                                <input type="checkbox" name="bookmarks" checked /> Bookmarks
-                            </label>
-                            <label class="switch-row control-row">
-                                <input type="checkbox" name="history" checked /> Browsing history
-                            </label>
-                            <label class="switch-row control-row">
-                                <input type="checkbox" name="tabs" /> Open tabs
-                            </label>
-                        </div>
-                        <p id="safari-tabs-note" class="import-note hidden">
-                            The Safari export doesn’t include tabs. In a regular Safari window, Control-click the tab
-                            list or a Tab Group in the sidebar and choose <strong>Copy Links</strong>. Ladybird reads
-                            those links when you continue.
+                <section id="source-choices" class="import-sources hidden" aria-label="Choose a browser">
+                    <button class="choice-card" type="button" data-source="chrome">Chrome</button>
+                    <button class="choice-card" type="button" data-source="safari">Safari</button>
+                </section>
+                <section id="safari-options" class="import-options hidden" aria-label="Safari import options">
+                    <details id="safari-tabs-help" class="switch-card import-disclosure">
+                        <summary>Bring open tabs</summary>
+                        <p class="muted">
+                            In a regular Safari window, open the sidebar. Control-click the tab list or a tab group and
+                            choose <strong>Copy Links</strong>.
                         </p>
-                    </fieldset>
-                    <p id="safari-source-note" class="import-note hidden">
-                        In Safari, choose <strong>File &gt; Export Browsing Data to File</strong>. Export your selected
-                        data, then choose the ZIP file here.
-                    </p>
-                    <details id="chrome-profile-help" class="import-note hidden">
-                        <summary>Find your Chrome profile folder</summary>
-                        <p>
-                            In Chrome, open <strong>chrome://version</strong>. Select the folder shown under
-                            <strong>Profile Path</strong>.
-                        </p>
+                        <button id="read-copied-tabs" class="secondary-button" type="button">Read copied tabs</button>
+                        <p id="safari-tabs-feedback" class="muted hidden"></p>
                     </details>
+                    <details id="safari-export" class="switch-card import-disclosure">
+                        <summary>Bookmarks and history</summary>
+                        <p class="muted">
+                            In Safari, choose <strong>File &gt; Export Browsing Data to File</strong>. Select only the
+                            data you want to bring, then save the export.
+                        </p>
+                        <button id="choose-safari-export" class="secondary-button" type="button">
+                            Choose Safari export…
+                        </button>
+                        <p id="safari-export-feedback" class="muted hidden"></p>
+                    </details>
+                </section>
+                <fieldset id="import-options" class="hidden">
+                    <legend>What to import</legend>
+                    <div class="switch-list">
+                        <label class="switch-row">
+                            <input type="checkbox" name="bookmarks" />
+                            <span>Bookmarks</span>
+                            <span class="import-count muted"></span>
+                        </label>
+                        <label class="switch-row">
+                            <input type="checkbox" name="history" />
+                            <span>Browsing history</span>
+                            <span class="import-count muted"></span>
+                        </label>
+                        <label class="switch-row">
+                            <input type="checkbox" name="tabs" />
+                            <span>Open tabs</span>
+                            <span class="import-count muted"></span>
+                        </label>
+                    </div>
                 </fieldset>
-                <div
-                    class="import-feedback switch-card hidden"
-                    id="import-feedback"
-                    role="region"
-                    tabindex="-1"
-                    aria-labelledby="import-feedback-title"
-                    aria-describedby="import-source-name import-feedback-detail import-omissions import-warning-detail"
-                >
-                    <h2 id="import-feedback-title"></h2>
-                    <p id="import-source-name" class="muted"></p>
+                <button id="change-chrome-profile" class="back-link hidden" type="button">
+                    Choose another Chrome profile…
+                </button>
+                <details id="chrome-profile-help" class="import-note hidden">
+                    <summary>Find your Chrome data folder</summary>
+                    <p>
+                        In Chrome, enter <strong>chrome://version</strong> in the address bar. Choose the folder shown
+                        next to <strong>Profile Path</strong>.
+                    </p>
+                </details>
+                <section id="import-feedback" class="import-note hidden" aria-label="Import details">
                     <p id="import-feedback-detail"></p>
-                    <p id="import-omissions"></p>
-                </div>
-                <div id="import-warning" class="import-feedback switch-card hidden">
-                    <h2 id="import-warning-title">Chrome tabs couldn’t be imported</h2>
-                    <p id="import-warning-detail"></p>
-                </div>
-                <p id="import-status" role="status" class="import-note">Finding browsers…</p>
+                </section>
+                <dl id="import-outcome" class="switch-list import-outcome hidden"></dl>
+                <p id="import-status" role="status" aria-atomic="true"></p>
                 <footer>
-                    <button id="edit-import" class="secondary-button hidden" type="button">Change choices</button>
+                    <button id="leave-import" class="secondary-button" type="button">Continue setup</button>
                     <button id="import-action" class="primary-button hidden" type="submit" disabled></button>
                 </footer>
             </form>

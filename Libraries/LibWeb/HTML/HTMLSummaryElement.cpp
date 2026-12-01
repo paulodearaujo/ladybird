@@ -10,24 +10,16 @@
 
 namespace Web::HTML {
 
-// AD-HOC: The spec defines the association between a summary element and it's details element only for author defined
-//         summary elements (i.e. the first summary element child of a details element) but we want the same behavior
-//         to apply to the default summary - the spec doesn't specify how to do this so we piggy back on the existing
-//         algorithms for author defined summary elements.
-static GC::Ptr<HTMLDetailsElement> associated_details_element(HTMLSummaryElement& summary)
+// https://html.spec.whatwg.org/multipage/interactive-elements.html#summary-for-its-parent-details
+GC::Ptr<HTMLDetailsElement const> HTMLSummaryElement::associated_details_element() const
 {
-    if (auto parent = summary.parent_element()) {
-        if (parent->is_html_details_element()) {
-            if (parent->first_child_of_type<HTMLSummaryElement>() == &summary)
-                return GC::Ptr { as<HTMLDetailsElement>(*parent) };
-        }
-    }
+    if (auto const* parent = as_if<HTMLDetailsElement>(parent_element().ptr()); parent && parent->first_child_of_type<HTMLSummaryElement>() == this)
+        return parent;
 
-    if (auto* shadow_root = as_if<DOM::ShadowRoot>(summary.root()); shadow_root && shadow_root->is_user_agent_internal()) {
-        auto* host = shadow_root->host();
-
-        if (auto* details = as_if<HTMLDetailsElement>(host); details && details->is_default_summary(summary))
-            return GC::Ptr { details };
+    // The user agent's default summary controls its shadow host even though it isn't an authored child.
+    if (auto const* shadow_root = as_if<DOM::ShadowRoot>(root()); shadow_root && shadow_root->is_user_agent_internal()) {
+        if (auto const* details = as_if<HTMLDetailsElement>(shadow_root->host()); details && details->is_default_summary(*this))
+            return details;
     }
 
     return nullptr;
@@ -48,11 +40,10 @@ void HTMLSummaryElement::activation_behavior(DOM::Event const&)
     // The activation behavior of summary elements is to run the following steps:
 
     // 1. If this summary element is not the summary for its parent details, then return.
-    if (!is_summary_for_its_parent_details())
-        return;
-
     // 2. Let parent be this summary element's parent.
-    auto parent = associated_details_element(*this);
+    auto* parent = const_cast<HTMLDetailsElement*>(associated_details_element().ptr());
+    if (!parent)
+        return;
 
     // 3. If the open attribute is present on parent, then remove it. Otherwise, set parent's open attribute to the empty string.
     if (parent->has_attribute(HTML::AttributeNames::open))
@@ -61,20 +52,9 @@ void HTMLSummaryElement::activation_behavior(DOM::Event const&)
         parent->set_attribute_value(HTML::AttributeNames::open, Utf16String {});
 }
 
-// https://html.spec.whatwg.org/multipage/interactive-elements.html#summary-for-its-parent-details
 bool HTMLSummaryElement::is_summary_for_its_parent_details() const
 {
-    // A summary element is a summary for its parent details if the following algorithm returns true:
-
-    // 1. If this summary element has no parent, then return false.
-    if (!parent_element())
-        return false;
-
-    // 2. Let parent be this summary element's parent.
-    // 3. If parent is not a details element, then return false.
-    // 4. If parent's first summary element child is not this summary element, then return false.
-    // 5. Return true.
-    return associated_details_element(const_cast<HTMLSummaryElement&>(*this)) != nullptr;
+    return associated_details_element() != nullptr;
 }
 
 // https://html.spec.whatwg.org/multipage/interaction.html#the-tabindex-attribute:the-summary-element

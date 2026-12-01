@@ -166,6 +166,14 @@ TEST_CASE(chrome_import_explains_why_tabs_cannot_be_imported)
     };
     expect_tabs_unavailable("This Chrome profile has no saved tab session."sv);
 
+    auto empty = TRY_OR_FAIL(read_chrome_import(path, { .bookmarks = true, .history = true, .tabs = true }));
+    EXPECT(empty.bookmarks.is_empty());
+    EXPECT(empty.history.is_empty());
+    EXPECT(empty.tabs.is_empty());
+    EXPECT(empty.bookmarks_unavailable.is_empty());
+    EXPECT(empty.history_unavailable.is_empty());
+    EXPECT(empty.tabs_unavailable.is_empty());
+
     if (!QDir(profile.path()).mkdir("Sessions") || !QDir(profile.path()).mkdir("Sessions_Encrypted")) {
         FAIL("Could not create Chrome session fixture directories");
         return;
@@ -229,8 +237,12 @@ TEST_CASE(chrome_import_preserves_bookmark_roots_and_nested_children)
     VERIFY(QDir(profile.path()).mkdir("Sessions_Encrypted"));
     SessionFixture encrypted(5);
     TRY_OR_FAIL(write_fixture(profile.filePath("Sessions_Encrypted/Session_11"), encrypted.bytes()));
+    TRY_OR_FAIL(write_fixture(profile.filePath("History"), "not SQLite"sv.bytes()));
 
-    auto data = TRY_OR_FAIL(read_chrome_import(path_bytes(profile.path()), { .bookmarks = true, .tabs = true }));
+    auto data = TRY_OR_FAIL(read_chrome_import(path_bytes(profile.path()), { .bookmarks = true, .history = true, .tabs = true }));
+    EXPECT(data.bookmarks_unavailable.is_empty());
+    EXPECT(data.history.is_empty());
+    EXPECT_EQ(data.history_unavailable, "Cannot import history from this Chrome profile."sv);
     EXPECT(data.tabs.is_empty());
     EXPECT_EQ(data.tabs_unavailable, "Chrome encrypted the saved session."sv);
     auto items = BookmarkStore::parse_items(data.bookmarks);
@@ -358,6 +370,13 @@ TEST_CASE(chrome_import_aggregates_history_at_microsecond_precision)
         }
     }
 
+    TRY_OR_FAIL(write_fixture(profile.filePath("Bookmarks"), "not JSON"sv.bytes()));
+    auto partial = TRY_OR_FAIL(read_chrome_import(path_bytes(profile.path()), { .bookmarks = true, .history = true }));
+    EXPECT(partial.bookmarks.is_empty());
+    EXPECT_EQ(partial.bookmarks_unavailable, "Cannot import bookmarks from this Chrome profile."sv);
+    EXPECT_EQ(partial.history.size(), 2u);
+    EXPECT(partial.history_unavailable.is_empty());
+
     {
         sqlite3* database = nullptr;
         auto status = sqlite3_open(path_bytes(profile.filePath("History")).characters(), &database);
@@ -392,4 +411,7 @@ TEST_CASE(chrome_import_aggregates_history_at_microsecond_precision)
         VERIFY(sqlite3_exec(database, "DROP TABLE visits", nullptr, nullptr, nullptr) == SQLITE_OK);
     }
     EXPECT(read_chrome_import(path_bytes(profile.path()), { .history = true, .tabs = true }).is_error());
+    auto malformed = read_chrome_import(path_bytes(profile.path()), { .history = true });
+    VERIFY(malformed.is_error());
+    EXPECT_EQ(malformed.error().string_literal(), "Invalid Chrome history database"sv);
 }

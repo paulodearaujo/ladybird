@@ -20,6 +20,7 @@ public:
     virtual Optional<ARIA::Role> default_role() const override { return ARIA::Role::button; }
 
     bool is_summary_for_its_parent_details() const;
+    GC::Ptr<HTMLDetailsElement const> associated_details_element() const;
 
     virtual bool has_activation_behavior() const override;
     virtual void activation_behavior(DOM::Event const&) override;
